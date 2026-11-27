@@ -141,6 +141,12 @@ export class PanelContext {
     }
   }
 
+  // Circle by center + radius (filled via color, or outlined via borderColor).
+  drawCircle(cx, cy, r, opts = {}) {
+    const p = this._transformPoint(cx, cy);
+    this.page.drawCircle({ x: p.x, y: p.y, size: r, ...opts });
+  }
+
   // Draws an image at an exact local rect (callers do their own fitting,
   // panning and zooming; wrap in beginClip/endClip to crop to a box).
   drawImageAt(image, lx, ly, w, h) {

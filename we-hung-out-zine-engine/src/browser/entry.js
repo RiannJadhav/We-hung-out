@@ -2,20 +2,20 @@
 // exposed as window.ZineEngine. Everything runs in the person's browser.
 
 import { PDFDocument } from "pdf-lib";
-import { renderZine, layoutPage, placePhoto, panelSize, PALETTE, FRAME_MARGIN } from "../render/v1.js";
+import { renderZine, unitOps, translateOps, placePhoto, panelSize, PALETTE, FRAME_MARGIN, REF_W, SPREAD_PAIRS } from "../render/v1.js";
 
-export { layoutPage, placePhoto, panelSize, PALETTE, FRAME_MARGIN };
+export { unitOps, translateOps, placePhoto, panelSize, PALETTE, FRAME_MARGIN, REF_W, SPREAD_PAIRS };
 
-// photos: array of JPEG byte arrays. pages: 8 entries, each either
-// { kind:"photo", photo:<index into photos>, fit, zoom, panX, panY, caption }
-// or { kind:"text", text, bg }.
-export async function buildZine({ photos, pages, design, paperSize = "A4", fontBytes = {} }) {
+// photos: [{ id, bytes }] (JPEG byte arrays). design: see src/render/v1.js.
+export async function buildZine({ photos, design, paperSize = "A4", fontBytes = {} }) {
   const pdfDoc = await PDFDocument.create();
-  const images = [];
-  for (const bytes of photos) images.push(await pdfDoc.embedJpg(bytes));
-  const specs = pages.map((p) =>
-    p.kind === "text" ? { ...p } : { ...p, imgRef: p.photo, iw: images[p.photo].width, ih: images[p.photo].height }
-  );
-  const printBytes = await renderZine({ pdfDoc, specs, design, paperSize, images, fontBytes });
+  const images = {};
+  const dims = {};
+  for (const p of photos) {
+    const im = await pdfDoc.embedJpg(p.bytes);
+    images[p.id] = im;
+    dims[p.id] = { iw: im.width, ih: im.height };
+  }
+  const printBytes = await renderZine({ pdfDoc, design, paperSize, images, dims, fontBytes });
   return { printBytes };
 }

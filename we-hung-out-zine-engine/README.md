@@ -55,6 +55,15 @@ screenshots (`web/shots/`) for people and AI tools that cannot run the app;
 (`web/fonts/`), so the site makes no third-party requests. Retake
 `web/shots/` when the screens change.
 
+**Editor v2 (current).** A design is 8 pages plus four optional "spreads"
+(one photo across two facing pages: 8+1, 2+3, 4+5, 6+7). Each page has 1-4
+photo slots or is a color page, and any page can carry free text and
+time/place stickers. On the big page in Customize: tap to select, drag to
+move (photo crop or text), pinch or mouse wheel to resize, Undo. Layout code
+is `src/render/v1.js` (`unitOps`), shared by the canvas preview and the PDF.
+Place stickers are typed by the person; no geolocation or geocoding.
+Designs saved by older versions are discarded and rebuilt from the picks.
+
 Everything happens **in the person's browser** -- no server, no database,
 no API key, no function time limit. A fixed WHO logo (top left) restarts
 the whole thing (it asks first if there is work in progress); "made by

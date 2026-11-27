@@ -1,13 +1,14 @@
-// Beta V1 page layout. ONE pure function (layoutPage) turns a page spec +
-// design settings into a list of drawing operations in panel-local
-// coordinates (origin bottom-left, y up). Two executors run those same
-// operations: the PDF writer below, and a canvas painter in web/index.html
-// for the on-screen preview -- so the preview matches the printout.
+// Beta V1 page layout. ONE pure function family (unitOps -> layoutUnit)
+// turns the design into drawing operations in panel-local coordinates
+// (origin bottom-left, y up). Two executors run the same operations: the
+// PDF writer below, and a canvas painter in web/index.html for the on-screen
+// preview and editor -- so the preview matches the printout.
 //
-// Look modelled on a real Dirty Little Zine export: photos run the full
-// width of the panel and sit vertically centered with the caption in the
-// gap below; the cover is full-bleed with the title over it; any page can
-// instead be a solid-color text page (e.g. a "Fin." back cover).
+// A "unit" is what gets laid out: a single page (width W), or a SPREAD
+// (width 2W) when one photo is stretched across two facing pages. A unit
+// has: layout ("0" = color page, "1".."4" = number of photo slots), slots
+// (photos with their own fit/zoom/pan), items (free text and stickers that
+// can sit anywhere), an optional caption and, for color pages, a background.
 
 import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
 import fontkit from "@pdf-lib/fontkit";
@@ -22,6 +23,11 @@ export const PALETTE = {
   blush: [255, 143, 177],
 };
 export const FRAME_MARGIN = { none: 0, thin: 10, wide: 22 };
+export const REF_W = 210; // text sizes are stored in points on an A4-width page and scaled for other papers
+
+// Page indices (0-7 = pages 1-8) of the two pages that face each other in
+// the finished booklet: [left, right]. (8,1) is the outer cover spread.
+export const SPREAD_PAIRS = [[7, 0], [1, 2], [3, 4], [5, 6]];
 
 export function panelSize(paperSize) {
   const { panelWidth, panelHeight } = getImpositionLayout(paperSize);
@@ -58,83 +64,173 @@ function wrap(text, size, maxW, measure) {
 }
 
 const onDark = (key) => key === "ink" || key === "blue";
+const inRect = (r, x, y) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
+const intersect = (a, b) => {
+  const x1 = Math.max(a.x, b.x), y1 = Math.max(a.y, b.y);
+  const x2 = Math.min(a.x + a.w, b.x + b.w), y2 = Math.min(a.y + a.h, b.y + b.h);
+  return { x: x1, y: y1, w: Math.max(0, x2 - x1), h: Math.max(0, y2 - y1) };
+};
 
-export function layoutPage(spec, design, W, H, measure, isCover) {
-  const ops = [];
-  if (spec.kind === "text") {
-    const bgKey = spec.bg || design.textBg || "ink";
-    ops.push({ t: "rect", x: 0, y: 0, w: W, h: H, c: PALETTE[bgKey] || PALETTE.ink });
-    const size = design.textSize || 44;
-    const lines = wrap(spec.text, size, W - 48, measure);
-    const lh = size * 1.12;
-    const top = H / 2 + (lines.length * lh) / 2;
-    const col = PALETTE[onDark(bgKey) ? "white" : "ink"];
-    lines.forEach((s, i) => ops.push({ t: "text", s, x: W / 2, y: top - size * 0.85 - i * lh, size, c: col, align: "center" }));
-    return { ops, coversPage: true };
+function slotBoxes(layout, UW, H, m, R, g) {
+  if (layout === "2") {
+    const h = (H - 2 * m - g) / 2;
+    return [{ x: m, y: m + h + g, w: UW - 2 * m, h }, { x: m, y: m, w: UW - 2 * m, h }];
   }
-
-  const m = FRAME_MARGIN[design.frame] || 0;
-  const cap = !isCover && spec.caption && spec.caption.trim() ? spec.caption.trim() : "";
-  const capSize = design.capSize || 10;
-  const R = cap ? capSize * 2.6 : 0;
-  const box = { x: m, y: m + R, w: W - 2 * m, h: H - 2 * m - 2 * R };
-
-  let fit = spec.fit || "auto";
-  if (fit === "auto") {
-    if (isCover) {
-      const ia = spec.iw / spec.ih;
-      const ba = box.w / box.h;
-      fit = Math.abs(ia - ba) / ba < 0.3 ? "cover" : "contain";
-    } else fit = "contain";
+  if (layout === "3") {
+    const tot = H - 2 * m - g, h1 = tot * 0.56, h2 = tot - h1, w = (UW - 2 * m - g) / 2;
+    return [{ x: m, y: m + h2 + g, w: UW - 2 * m, h: h1 }, { x: m, y: m, w, h: h2 }, { x: m + w + g, y: m, w, h: h2 }];
   }
-  const pl = placePhoto(spec.iw, spec.ih, box.w, box.h, fit, spec.zoom, spec.panX, spec.panY);
-  const img = { t: "img", ref: spec.imgRef, x: box.x + pl.dx, y: box.y + pl.dy, w: pl.dw, h: pl.dh, clip: box };
-  ops.push(img);
-  const coversPage = box.x <= 0.5 && box.y <= 0.5 && box.w >= W - 1 && box.h >= H - 1 &&
-    img.x <= 0.5 && img.y <= 0.5 && img.x + img.w >= W - 0.5 && img.y + img.h >= H - 0.5;
-
-  if (cap) {
-    const lines = wrap(cap, capSize, W - 32, measure).slice(0, 2);
-    const lh = capSize * 1.15;
-    const top = m + R / 2 + (lines.length * lh) / 2;
-    lines.forEach((s, i) => ops.push({ t: "text", s, x: W / 2, y: top - capSize * 0.85 - i * lh, size: capSize, c: PALETTE.ink, align: "center" }));
+  if (layout === "4") {
+    const w = (UW - 2 * m - g) / 2, h = (H - 2 * m - g) / 2;
+    return [{ x: m, y: m + h + g, w, h }, { x: m + w + g, y: m + h + g, w, h }, { x: m, y: m, w, h }, { x: m + w + g, y: m, w, h }];
   }
-
-  const T = design.title || {};
-  if (isCover && T.show !== false && ((T.text && T.text.trim()) || (T.sub && T.sub.trim()))) {
-    const size = T.size || 26;
-    const subSize = T.subSize || 12;
-    const inset = 22 + m;
-    const maxW = W - 2 * inset;
-    const titleText = T.upper === false ? T.text : String(T.text || "").toUpperCase();
-    const tl = T.text && T.text.trim() ? wrap(titleText, size, maxW, measure) : [];
-    const sl = T.sub && T.sub.trim() ? wrap(T.sub, subSize, maxW, measure) : [];
-    const gap = tl.length && sl.length ? size * 0.35 : 0;
-    const blockH = tl.length * size * 1.12 + gap + sl.length * subSize * 1.15;
-    const pos = T.pos || "bc";
-    const v = pos[0];
-    const h = pos[1];
-    const top = v === "t" ? H - inset : v === "m" ? H / 2 + blockH / 2 : inset + blockH;
-    const align = h === "l" ? "left" : h === "r" ? "right" : "center";
-    const ax = h === "l" ? inset : h === "r" ? W - inset : W / 2;
-    const colKey = T.color && T.color !== "auto" ? T.color : coversPage ? "white" : "ink";
-    const col = PALETTE[colKey] || PALETTE.white;
-    tl.forEach((s, i) => ops.push({ t: "text", s, x: ax, y: top - size * 0.85 - i * size * 1.12, size, c: col, align }));
-    const subTop = top - tl.length * size * 1.12 - gap;
-    sl.forEach((s, j) => ops.push({ t: "text", s, x: ax, y: subTop - subSize * 0.85 - j * subSize * 1.15, size: subSize, c: col, align }));
-  }
-  return { ops, coversPage };
+  return [{ x: m, y: m + R, w: UW - 2 * m, h: H - 2 * m - 2 * R }];
 }
 
-// Contextual letter swaps (calt/liga) make pdf-lib misplace glyphs in some
-// fonts -- the handwritten one came out as "OU R NIGH T". Plain glyphs only.
-const NO_FANCY_FEATURES = { liga: false, clig: false, calt: false, rlig: false, dlig: false, ccmp: false, locl: false, mark: false, mkmk: false };
+function resolveFit(fit, flags, count, d, box) {
+  if (fit && fit !== "auto") return fit;
+  const close = Math.abs(d.iw / d.ih - box.w / box.h) / (box.w / box.h) < 0.3;
+  if (count > 1) return "cover";
+  if (flags.isSpread || flags.isCover) return close ? "cover" : "contain";
+  return "contain";
+}
+
+// One text item or sticker (a pill with an optional clock / location icon).
+function layoutItem(it, unit, design, UW, H, k, measure, photoRects) {
+  const ops = [];
+  const size = (it.size || 20) * k;
+  const cx = (it.cx == null ? 0.5 : it.cx) * UW;
+  const cy = H * (1 - (it.cy == null ? 0.5 : it.cy));
+  let txt = String(it.text == null ? "" : it.text);
+  if (it.upper) txt = txt.toUpperCase();
+  const pill = !!(it.bg || it.icon);
+  const lines = pill ? [txt] : wrap(txt, size, UW * 0.84, measure);
+  const lh = size * 1.12;
+  const bw = Math.max(size * 0.8, ...lines.map((l) => measure(l, size)));
+  const bh = lines.length * lh;
+
+  let colKey;
+  if (it.color && it.color !== "auto") colKey = it.color;
+  else if (pill) colKey = onDark(it.bg || "white") ? "white" : "ink";
+  else if (unit.layout === "0") colKey = onDark(unit.bg || "ink") ? "white" : "ink";
+  else colKey = photoRects.some((r) => inRect(r, cx, cy)) ? "white" : "ink";
+  const col = PALETTE[colKey] || PALETTE.ink;
+
+  let box;
+  if (pill) {
+    const padX = size * 0.55, padY = size * 0.34;
+    const icoW = it.icon ? size * 0.95 + size * 0.3 : 0;
+    const pw = bw + icoW + 2 * padX, ph = bh + 2 * padY;
+    const x0 = cx - pw / 2, y0 = cy - ph / 2;
+    const bgc = PALETTE[it.bg || "white"] || PALETTE.white;
+    ops.push({ t: "pill", x: x0, y: y0, w: pw, h: ph, c: bgc });
+    if (it.icon) {
+      const ix = x0 + padX + size * 0.45, iy = cy, r = size * 0.42;
+      if (it.icon === "clock") {
+        ops.push({ t: "circle", cx: ix, cy: iy, r, c: col, fill: false, sw: size * 0.12 });
+        ops.push({ t: "line", x1: ix, y1: iy, x2: ix, y2: iy + r * 0.62, w: size * 0.1, c: col });
+        ops.push({ t: "line", x1: ix, y1: iy, x2: ix + r * 0.5, y2: iy, w: size * 0.1, c: col });
+      } else {
+        ops.push({ t: "line", x1: ix, y1: iy - r * 0.2, x2: ix, y2: iy - r * 1.15, w: size * 0.2, c: col });
+        ops.push({ t: "circle", cx: ix, cy: iy + r * 0.2, r: r * 0.95, c: col, fill: true });
+        ops.push({ t: "circle", cx: ix, cy: iy + r * 0.2, r: r * 0.36, c: bgc, fill: true });
+      }
+    }
+    ops.push({ t: "text", s: lines[0], x: x0 + padX + icoW, y: cy - size * 0.32, size, c: col, align: "left" });
+    box = { x: x0, y: y0, w: pw, h: ph };
+  } else {
+    const top = cy + bh / 2;
+    lines.forEach((s, i) => ops.push({ t: "text", s, x: cx, y: top - size * 0.85 - i * lh, size, c: col, align: "center" }));
+    box = { x: cx - bw / 2 - 4 * k, y: cy - bh / 2 - 4 * k, w: bw + 8 * k, h: bh + 8 * k };
+  }
+  // keep very small items easy to grab
+  const minS = 22 * k;
+  if (box.w < minS) { box.x -= (minS - box.w) / 2; box.w = minS; }
+  if (box.h < minS) { box.y -= (minS - box.h) / 2; box.h = minS; }
+  return { ops, box };
+}
+
+export function layoutUnit(unit, design, UW, H, k, measure, dims, flags) {
+  const ops = [];
+  const hits = [];
+  const photoRects = [];
+  if (unit.layout === "0") {
+    ops.push({ t: "rect", x: 0, y: 0, w: UW, h: H, c: PALETTE[unit.bg || design.textBg || "ink"] || PALETTE.ink });
+  } else {
+    const m = (FRAME_MARGIN[design.frame] || 0) * k;
+    const g = Math.max(m * 0.6, 6 * k);
+    const cap = !flags.isSpread && !flags.isCover && unit.layout === "1" && unit.caption && unit.caption.trim() ? unit.caption.trim() : "";
+    const capSize = (design.capSize || 10) * k;
+    const R = cap ? capSize * 2.6 : 0;
+    const boxes = slotBoxes(unit.layout, UW, H, m, R, g);
+    (unit.slots || []).forEach((slot, i) => {
+      const box = boxes[i];
+      const d = dims[slot.pid];
+      if (!box || !d) return;
+      const fit = resolveFit(slot.fit, flags, boxes.length, d, box);
+      const pl = placePhoto(d.iw, d.ih, box.w, box.h, fit, slot.zoom, slot.panX, slot.panY);
+      const rect = { x: box.x + pl.dx, y: box.y + pl.dy, w: pl.dw, h: pl.dh };
+      ops.push({ t: "img", ref: slot.pid, x: rect.x, y: rect.y, w: rect.w, h: rect.h, clip: box });
+      photoRects.push(intersect(rect, box));
+      hits.push({ kind: "slot", i, x: box.x, y: box.y, w: box.w, h: box.h, room: { x: Math.abs(box.w - pl.dw) / 2, y: Math.abs(box.h - pl.dh) / 2 } });
+    });
+    if (cap) {
+      const lines = wrap(cap, capSize, UW - 32 * k, measure).slice(0, 2);
+      const lh = capSize * 1.15;
+      const top = m + R / 2 + (lines.length * lh) / 2;
+      lines.forEach((s, i) => ops.push({ t: "text", s, x: UW / 2, y: top - capSize * 0.85 - i * lh, size: capSize, c: PALETTE.ink, align: "center" }));
+    }
+  }
+  (unit.items || []).forEach((it, i) => {
+    const r = layoutItem(it, unit, design, UW, H, k, measure, photoRects);
+    ops.push(...r.ops);
+    hits.push({ kind: "item", i, ...r.box });
+  });
+  return { ops, hits };
+}
+
+// Everything needed to draw page `idx` (0-7): its unit (a page, or the
+// spread it belongs to), the unit's width, and the x offset of this page
+// inside that unit.
+export function unitOps(design, idx, W, H, measure, dims) {
+  const k = W / REF_W;
+  const pr = SPREAD_PAIRS.find((p) => p[0] === idx || p[1] === idx);
+  const sp = design.spreads && design.spreads[pr[0]];
+  if (sp && sp.on) {
+    const r = layoutUnit(sp, design, 2 * W, H, k, measure, dims, { isSpread: true, isCover: false });
+    return { ...r, UW: 2 * W, off: idx === pr[0] ? 0 : W, isSpread: true, unit: sp, key: "s" + pr[0] };
+  }
+  const page = design.pages[idx];
+  const r = layoutUnit(page, design, W, H, k, measure, dims, { isSpread: false, isCover: idx === 0 });
+  return { ...r, UW: W, off: 0, isSpread: false, unit: page, key: "p" + idx };
+}
+
+export function translateOps(ops, off) {
+  if (!off) return ops;
+  return ops.map((o) => {
+    const n = { ...o };
+    if (n.x != null) n.x -= off;
+    if (n.cx != null) n.cx -= off;
+    if (n.x1 != null) { n.x1 -= off; n.x2 -= off; }
+    if (n.clip) n.clip = { ...n.clip, x: n.clip.x - off };
+    return n;
+  });
+}
 
 const toRgb = (c) => rgb(c[0] / 255, c[1] / 255, c[2] / 255);
 
 function runOps(ctx, ops, font, images) {
   for (const op of ops) {
     if (op.t === "rect") ctx.drawRect(op.x, op.y, op.w, op.h, { color: toRgb(op.c) });
+    else if (op.t === "pill") {
+      const r = op.h / 2, c = toRgb(op.c);
+      ctx.drawRect(op.x + r, op.y, op.w - op.h, op.h, { color: c });
+      ctx.drawCircle(op.x + r, op.y + r, r, { color: c });
+      ctx.drawCircle(op.x + op.w - r, op.y + r, r, { color: c });
+    } else if (op.t === "circle") {
+      if (op.fill) ctx.drawCircle(op.cx, op.cy, op.r, { color: toRgb(op.c) });
+      else ctx.drawCircle(op.cx, op.cy, op.r, { borderColor: toRgb(op.c), borderWidth: op.sw });
+    } else if (op.t === "line") ctx.drawLine(op.x1, op.y1, op.x2, op.y2, { thickness: op.w, color: toRgb(op.c) });
     else if (op.t === "img") {
       ctx.beginClip(op.clip.x, op.clip.y, op.clip.w, op.clip.h);
       ctx.drawImageAt(images[op.ref], op.x, op.y, op.w, op.h);
@@ -147,9 +243,13 @@ function runOps(ctx, ops, font, images) {
   }
 }
 
-// specs: 8 page specs (index 0 = page 1). images: embedded pdf-lib images
-// keyed by spec.imgRef. fontBytes: { slab, bold, hand, serif, type } TTFs.
-export async function renderZine({ pdfDoc, specs, design, paperSize = "A4", images, fontBytes = {}, cutGuide = true }) {
+// Contextual letter swaps (calt/liga) make pdf-lib misplace glyphs in some
+// fonts -- the handwritten one came out as "OU R NIGH T". Plain glyphs only.
+const NO_FANCY_FEATURES = { liga: false, clig: false, calt: false, rlig: false, dlig: false, ccmp: false, locl: false, mark: false, mkmk: false };
+
+// images: embedded pdf-lib images keyed by photo id; dims: { id: {iw, ih} };
+// fontBytes: { slab, bold, hand, serif, type } TTFs.
+export async function renderZine({ pdfDoc, design, paperSize = "A4", images, dims, fontBytes = {}, cutGuide = true }) {
   pdfDoc.registerFontkit(fontkit);
   const bytes = fontBytes[design.font];
   const font = bytes ? await pdfDoc.embedFont(bytes, { subset: false, features: NO_FANCY_FEATURES }) : await pdfDoc.embedFont(StandardFonts.TimesRomanBold);
@@ -160,8 +260,12 @@ export async function renderZine({ pdfDoc, specs, design, paperSize = "A4", imag
   const page = pdfDoc.addPage([sheet.width, sheet.height]);
   for (const panel of panels) {
     const ctx = new PanelContext(page, { x: panel.x, y: panel.y, width: panel.width, height: panel.height, rotationDeg: panel.rotationDeg });
-    const { ops } = layoutPage(specs[panel.page - 1], design, panel.width, panel.height, measure, panel.page === 1);
+    const u = unitOps(design, panel.page - 1, panel.width, panel.height, measure, dims);
+    const ops = translateOps(u.ops, u.off);
+    // a stretched photo must not spill onto the neighbouring panel; the 0.6pt overlap at the join stops a hairline showing between the two halves
+    if (u.isSpread) ctx.beginClip(u.off ? -0.6 : 0, 0, panel.width + 0.6, panel.height);
     runOps(ctx, ops, font, images);
+    if (u.isSpread) ctx.endClip();
   }
   if (cutGuide) {
     const y = sheet.height / 2;
