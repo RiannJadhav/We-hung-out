@@ -2,9 +2,9 @@
 // exposed as window.ZineEngine. Everything runs in the person's browser.
 
 import { PDFDocument } from "pdf-lib";
-import { renderZine, unitOps, translateOps, placePhoto, panelSize, PALETTE, FRAME_MARGIN, REF_W, SPREAD_PAIRS } from "../render/v1.js";
+import { renderZine, unitOps, translateOps, placePhoto, panelSize, PALETTE, FRAME_MARGIN, REF_W, SPREAD_PAIRS, SAFE_INSET, CREDIT } from "../render/v1.js";
 
-export { unitOps, translateOps, placePhoto, panelSize, PALETTE, FRAME_MARGIN, REF_W, SPREAD_PAIRS };
+export { unitOps, translateOps, placePhoto, panelSize, PALETTE, FRAME_MARGIN, REF_W, SPREAD_PAIRS, SAFE_INSET, CREDIT };
 
 // photos: [{ id, bytes }] (JPEG byte arrays). design: see src/render/v1.js.
 export async function buildZine({ photos, design, paperSize = "A4", fontBytes = {} }) {

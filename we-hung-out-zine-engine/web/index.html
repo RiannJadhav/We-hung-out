@@ -5,7 +5,8 @@
 <meta name="color-scheme" content="only light">
 <meta name="theme-color" content="#2b3bff">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>We hung out</title>
+<title>We hung out | Turn your night into a printable zine</title>
+<link rel="canonical" href="https://wehungout.vercel.app/">
 <meta name="description" content="We hung out turns a night of photos into a printable, foldable 8-page zine. Your photos never leave your device.">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
@@ -14,12 +15,15 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="WHO">
-<meta property="og:title" content="We hung out">
+<meta property="og:title" content="We hung out | Turn your night into a printable zine">
+<meta property="og:url" content="https://wehungout.vercel.app/">
+<meta property="og:site_name" content="We hung out">
 <meta property="og:description" content="Turn your night into a printable, foldable zine. Your photos never leave your device.">
-<meta property="og:image" content="og.png">
+<meta property="og:image" content="https://wehungout.vercel.app/og.png">
 <meta property="og:type" content="website">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="preload" as="font" type="font/woff2" crossorigin href="fonts/bricolage-var.woff2">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"WebApplication","name":"We hung out","alternateName":"wehungout","url":"https://wehungout.vercel.app/","description":"A free web app that turns photos from a night out into a printable, foldable 8-page zine. Photos stay on your device.","applicationCategory":"PhotographyApplication","operatingSystem":"Any (runs in the browser)","offers":{"@type":"Offer","price":"0","priceCurrency":"INR"},"creator":{"@type":"Person","name":"Riann"}}</script>
 <style>
 @font-face{font-family:"Bricolage Grotesque";font-style:normal;font-weight:200 800;font-display:swap;src:url(fonts/bricolage-var.woff2) format("woff2")}
 @font-face{font-family:"Caveat";font-style:normal;font-weight:600;font-display:swap;src:url(fonts/caveat-600.woff2) format("woff2")}
@@ -105,6 +109,8 @@ ol{padding-left:22px;margin:8px 0 0}li{margin:6px 0}
 .logo:active{transform:rotate(-3deg) translateY(3px);box-shadow:0 1px 0 var(--ink)}
 .logo:focus-visible{outline:3px solid var(--print-white);outline-offset:3px}
 #app{padding-top:14px}
+#openfile{display:none}
+.credit .legal a[hidden]{display:none}
 .credit{max-width:480px;margin:0 auto;padding:6px 22px calc(18px + env(safe-area-inset-bottom,0px));text-align:center;font-family:var(--hand);font-size:19px;opacity:.5}
 .nav{display:flex;gap:12px;margin-top:18px}
 .nav .btn{flex:1;padding:16px 12px;font-size:18px}
@@ -153,7 +159,7 @@ input[type=range]{width:100%;accent-color:var(--flash-yellow);margin:8px 0 0}
 .night em{font-style:normal;font-family:var(--hand);font-size:22px;color:var(--flash-blue)}
 .credit a{color:inherit}
 .credit .legal{margin-top:16px;font-family:var(--display);font-weight:500;font-size:13px;letter-spacing:.02em}
-.credit .legal a{display:inline-block;padding:6px 14px;text-decoration:underline;text-underline-offset:3px}
+.credit .legal a{display:inline-block;padding:6px 10px;text-decoration:underline;text-underline-offset:3px}
 .mainpv canvas{touch-action:none;cursor:grab}.mainpv.spread{max-width:100%}.chip[disabled]{opacity:.35;cursor:default}
 .msg{min-height:22px;text-align:center;font-size:15px;margin:10px 0 0}
 .msg a{color:var(--flash-yellow)}
@@ -164,12 +170,13 @@ input[type=range]{width:100%;accent-color:var(--flash-yellow);margin:8px 0 0}
 <main id="app" aria-live="polite">
 <div class="brand">we hung out</div><h1 class="big">Turn your night into a zine.</h1>
 <p>Start a roll. Take photos like normal. When it ends, we develop your night into something you can hold.</p>
-<p style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap">Overview for people and AI tools: <a href="about.html">about.html</a>. Privacy: <a href="privacy.html">privacy.html</a>.</p>
 </main>
-<footer class="credit">made by Riann<div class="legal"><a href="privacy.html" target="_blank" rel="noopener">Privacy</a></div></footer>
+<footer class="credit">made by Riann<div class="legal"><a href="about.html" target="_blank" rel="noopener">About</a><a href="privacy.html" target="_blank" rel="noopener">Privacy</a><a id="fb" hidden target="_blank" rel="noopener">Feedback</a></div></footer>
 <script>
 (function(){
   var app=document.getElementById('app');
+  // Where feedback goes. Put an email address between the quotes to switch the Feedback link on.
+  var CONTACT_EMAIL='';
   var MAX_GRACE=5, MAX_PX=2000, QUICK_MAX=40, CONC=3, GAP=2*3600000, STAGE_MS=2200, SLACK=120000, LATE_MS=30*60000;
   var STAGES=["Finding your photos...","Removing duplicates...","Finding the best moments...","Building your story...","Composing your zine..."];
   var FONTS=[['slab','Slab'],['bold','Bold'],['hand','Hand'],['serif','Serif'],['type','Type']];
@@ -388,6 +395,47 @@ input[type=range]{width:100%;accent-color:var(--flash-yellow);margin:8px 0 0}
     el.scrollLeft=el.scrollWidth;
   }
 
+  /* ---------- save a zine to a file, and open it again (on any device) ---------- */
+  function slug(){return S.name.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'')||'zine';}
+  function blobToData(b){return new Promise(function(res,rej){var r=new FileReader();r.onload=function(){res(r.result);};r.onerror=function(){rej(r.error);};r.readAsDataURL(b);});}
+  function saveFile(msgId){
+    var msg=document.getElementById(msgId);
+    if(msg)msg.textContent='Packing your zine...';
+    var keep={};S.photos.forEach(function(p){keep[p.id]=p;});
+    var list=Object.keys(keep).map(function(id){return keep[id];});
+    Promise.all(list.map(function(p){return blobToData(p.blob);})).then(function(datas){
+      var out={app:'wehungout',kind:'zine',v:1,savedAt:new Date().toISOString(),mode:S.mode,name:S.name,start:S.start,end:S.end,paper:S.paper,sel:S.sel,design:S.design,
+        photos:list.map(function(p,i){return {id:p.id,takenAt:p.takenAt,late:!!p.late,data:datas[i]};})};
+      var url=URL.createObjectURL(new Blob([JSON.stringify(out)],{type:'application/octet-stream'}));
+      var a=document.createElement('a');a.href=url;a.download='we-hung-out-'+slug()+'-saved.json';document.body.appendChild(a);a.click();a.remove();
+      setTimeout(function(){URL.revokeObjectURL(url);},60000);
+      if(msg)msg.textContent='Saved. Keep that file somewhere safe, and open it here any time to keep editing.';
+    }).catch(function(e){if(msg)msg.textContent='Couldn’t save the file: '+(e&&e.message?e.message:e);});
+  }
+  function openFile(file){
+    if(!file)return;
+    S.err=null;
+    file.text().then(function(txt){
+      var d=JSON.parse(txt);
+      if(!d||d.app!=='wehungout'||!Array.isArray(d.photos)||!d.photos.length)throw new Error('That isn’t a saved We hung out zine.');
+      return Promise.all(d.photos.map(function(p){return fetch(p.data).then(function(r){return r.blob();}).then(function(b){return {id:String(p.id),blob:b,takenAt:+p.takenAt||Date.now(),late:!!p.late};});})).then(function(recs){
+        return idbClear().then(function(){return Promise.all(recs.map(idbPut));}).then(function(){
+          S=fresh(d.paper||S.paper);
+          S.mode=d.mode==='roll'?'roll':'quick';S.name=String(d.name||'My zine').slice(0,28);S.start=+d.start||0;S.end=+d.end||0;S.paper=d.paper||'A4';
+          S.photos=recs.map(function(r){return {id:r.id,url:URL.createObjectURL(r.blob),blob:r.blob,takenAt:r.takenAt,late:r.late};});
+          S.photos.sort(function(a,b){return a.takenAt-b.takenAt;});
+          S.sel=(d.sel||[]).filter(function(id){return byId(id);});
+          S.design=d.design||null;
+          if(S.design&&validDesign()){
+            app.innerHTML='<div class="brand">'+esc(S.name)+'</div><h2 class="mid">Opening your zine...</h2>';
+            return Promise.all([loadEngine(),prepareAssets()]).then(function(){S.phase='ready';save();render();});
+          }
+          S.design=null;S.phase=S.photos.length?'pick':'quick';save();render();
+        });
+      });
+    }).catch(function(e){S.err=(e&&e.message)?e.message:'Couldn’t open that file.';if(S.phase!=='quick')S.phase='quick';render();});
+  }
+
   function quick(){
     loadEngine().catch(function(){});
     var n=S.photos.length;
@@ -402,8 +450,12 @@ input[type=range]{width:100%;accent-color:var(--flash-yellow);margin:8px 0 0}
     html+='<div class="spacer"></div><input type="file" id="file" accept="image/*" multiple>'+
       '<div style="height:14px"></div><button class="btn alt" id="add"'+(S.busy||n>=QUICK_MAX?' disabled':'')+'>'+(S.busy?'Adding... '+S.busy+' left':n?'Add more photos ('+n+')':'Add photos')+'</button>'+
       '<p class="tiny" style="text-align:center">Photos stay on this device.</p>'+
+      '<input type="file" id="openfile" accept=".json,application/json"><div style="text-align:center"><button class="link" id="openlink">Open a saved zine</button></div>'+
       navBar('Back','Pick photos',!n||!!S.busy);
     app.innerHTML=html;
+    var of=document.getElementById('openfile');
+    document.getElementById('openlink').onclick=function(){if(S.photos.length&&!confirm('Open a saved zine? The photos you\u2019ve added here will be replaced.'))return;of.click();};
+    of.onchange=function(){var f=of.files[0];of.value='';openFile(f);};
     var file=document.getElementById('file');
     document.getElementById('add').onclick=function(){file.click();};
     file.onchange=function(){addFiles(file.files,true);file.value='';};
@@ -657,7 +709,7 @@ input[type=range]{width:100%;accent-color:var(--flash-yellow);margin:8px 0 0}
     var title=[mkItem(S.name,.5,.88,26,{upper:true}),mkItem(fmtDate(S.start||Date.now()),.5,.945,12)];
     if(spreads[7].on){title.forEach(function(it){it.cx=.5+it.cx/2;});spreads[7].items=title;}
     else if(pages[0].layout!=='0')pages[0].items=title;
-    return {v:2,frame:'none',font:'slab',capSize:10,textBg:'ink',spreads:spreads,pages:pages};
+    return {v:2,safe:true,frame:'none',font:'slab',capSize:10,textBg:'ink',spreads:spreads,pages:pages};
   }
   function isLand(id){var im=imgEl[id];return !!(im&&im.naturalWidth>im.naturalHeight);}
   function validDesign(){
@@ -793,7 +845,7 @@ input[type=range]{width:100%;accent-color:var(--flash-yellow);margin:8px 0 0}
       '<div style="height:16px"></div><button class="btn" id="dl" style="width:100%">Download as is (PDF)</button>'+
       '<div style="height:12px"></div><button class="btn alt" id="cu" style="width:100%">Customize</button>'+
       '<p class="msg" id="dlmsg"></p>'+
-      '<div style="text-align:center"><button class="link" id="fold">How to fold it</button></div>'+
+      '<div style="text-align:center"><button class="link" id="fold">How to fold it</button><br><button class="link" id="savefile">Save a copy to keep editing later</button></div>'+
       '<p class="tiny" style="text-align:center">Print single-sided on one sheet, landscape, at 100% size (no "fit to page"). A3 is best printed at a print shop.</p>'+
       navBar('Back',null,false);
     document.getElementById('nb').onclick=function(){S.phase='pick';render();};
@@ -802,6 +854,7 @@ input[type=range]{width:100%;accent-color:var(--flash-yellow);margin:8px 0 0}
     document.getElementById('dl').onclick=download;
     document.getElementById('cu').onclick=function(){S.phase='custom';render();};
     document.getElementById('fold').onclick=function(){S.back='ready';S.phase='fold';render();};
+    document.getElementById('savefile').onclick=function(){saveFile('dlmsg');};
     repaintAll();
   }
 
@@ -883,6 +936,8 @@ input[type=range]{width:100%;accent-color:var(--flash-yellow);margin:8px 0 0}
     } else h+='<p class="tiny" style="max-width:none">Nothing selected. Tap a photo or some text on the page above.</p>';
     h+='<div class="panel"><h3>Look</h3><label>Font</label><div class="chips">'+FONTS.map(function(f){return '<button class="chip'+(d.font===f[0]?' sel':'')+'" data-act="font:'+f[0]+'" style="font-family:\'Z-'+f[0]+'\'">'+f[1]+'</button>';}).join('')+'</div>'+
       '<label>Photo border</label>'+seg('frame',[['none','None'],['thin','Thin'],['wide','Wide']],d.frame)+
+      '<label>Print-safe edges</label>'+seg('safe',[['on','On'],['off','Off']],d.safe===false?'off':'on')+
+      '<p class="tiny" style="max-width:none">Keeps everything a few millimetres in from the paper\u2019s edges, where most home printers can\u2019t print.</p>'+
       '<label>Caption size</label>'+range('d.capSize',7,16,1,d.capSize)+'</div>';
     keepScroll(function(){el.innerHTML=h;});
     bindCtl(el);
@@ -932,6 +987,7 @@ input[type=range]{width:100%;accent-color:var(--flash-yellow);margin:8px 0 0}
     } else if(k==='bg'){u.bg=v;}
     else if(k==='font'){S.design.font=v;ensureFont(v).then(function(){afterChange();});return;}
     else if(k==='frame'){S.design.frame=v;}
+    else if(k==='safe'){S.design.safe=(v==='on');}
     else if(k==='sfit'){if(S.esel&&S.esel.k==='slot')u.slots[S.esel.i].fit=v;}
     else if(k==='resetcrop'){(u.slots||[]).forEach(function(sl){sl.fit='auto';sl.zoom=1;sl.panX=0;sl.panY=0;});}
     else if(k==='addtext'){u.items.push(mkItem('Your text',.5,.5,28));S.esel={k:'item',i:u.items.length-1};afterChange({focus:true});return;}
@@ -1096,7 +1152,12 @@ input[type=range]{width:100%;accent-color:var(--flash-yellow);margin:8px 0 0}
   function foldScreen(){
     var h='<div class="brand">'+esc(S.name)+'</div><h2 class="mid">How to fold it</h2><p>You need one sheet of paper, scissors and about two minutes.</p>';
     FOLD.forEach(function(f,i){h+='<div class="fold">'+foldSvg(i+1)+'<div><b>'+(i+1)+'. '+f[0]+'</b><p>'+f[1]+'</p></div></div>';});
-    h+='<p class="tiny">Tip: print at 100% size, single-sided. If your printer shrinks the page to fit, the folds will not line up.</p>'+navBar('Back',null,false);
+    h+='<div class="panel"><h3>Before you print</h3><ol style="margin-top:6px">'+
+      '<li>Paper: the same size you picked in the app (A4, A3 or US Letter).</li>'+
+      '<li>Layout: landscape.</li>'+
+      '<li>Scale: 100% or \u201cactual size\u201d. Never \u201cfit to page\u201d, or the folds won\u2019t line up.</li>'+
+      '<li>Sides: single-sided.</li>'+
+      '<li>Colour or black and white both work.</li></ol></div>'+navBar('Back',null,false);
     app.innerHTML=h;
     document.getElementById('nb').onclick=function(){S.phase=S.back||'ready';render();};
   }
@@ -1126,6 +1187,7 @@ input[type=range]{width:100%;accent-color:var(--flash-yellow);margin:8px 0 0}
     if(tl&&st!=='closed')tl.textContent=left(st==='waiting'?S.start-Date.now():S.end-Date.now())+(st==='waiting'?' until start':' remaining');
   },1000);
 
+  (function(){var fb=document.getElementById('fb');if(!fb||!CONTACT_EMAIL)return;fb.href='mailto:'+CONTACT_EMAIL+'?subject='+encodeURIComponent('We hung out feedback')+'&body='+encodeURIComponent('What happened:\n\nWhat I expected:\n\nPhone and browser: '+navigator.userAgent);fb.hidden=false;})();
   if('serviceWorker' in navigator)window.addEventListener('load',function(){navigator.serviceWorker.register('sw.js').catch(function(){});});
 
   /* ---------- start up: restore a roll in progress, photos and design included ---------- */

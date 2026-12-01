@@ -55,6 +55,17 @@ screenshots (`web/shots/`) for people and AI tools that cannot run the app;
 (`web/fonts/`), so the site makes no third-party requests. Retake
 `web/shots/` when the screens change.
 
+**Launch basics (Dec 2026).** Print-safe edges (`design.safe`, on by
+default: content sits ~4 mm in from each page's edges, spreads stay joined),
+a small "made with We hung out" line on page 8, save/open a zine as a
+`.json` file (photos inside, made on the device), a printer checklist on the
+fold screen, search metadata (title, canonical, JSON-LD), `robots.txt`,
+`sitemap.xml`, and a visible FAQ on `about.html`. Footer: About, Privacy,
+and Feedback, which appears once `CONTACT_EMAIL` in `web/index.html` is
+set. All URLs use https://wehungout.vercel.app: change them in index.html,
+about.html, privacy.html, robots.txt, sitemap.xml and `CREDIT` in
+`src/render/v1.js` (then `npm run build:web`) when a custom domain is live.
+
 **Editor v2 (current).** A design is 8 pages plus four optional "spreads"
 (one photo across two facing pages: 8+1, 2+3, 4+5, 6+7). Each page has 1-4
 photo slots or is a color page, and any page can carry free text and

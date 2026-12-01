@@ -189,20 +189,55 @@ export function layoutUnit(unit, design, UW, H, k, measure, dims, flags) {
   return { ops, hits };
 }
 
+// Print-safe edges: most home printers can't print right to the edge of the
+// sheet, so by default every page's content sits a little in from its own
+// edges (a spread keeps its two halves joined across the fold).
+export const SAFE_INSET = 11; // points on an A4-width page, about 4 mm
+// Small line on the back page so every printed zine says where it came from.
+export const CREDIT = "made with We hung out \u00b7 wehungout.vercel.app";
+
+function shiftOps(ops, dx, dy) {
+  if (!dx && !dy) return ops;
+  return ops.map((o) => {
+    const n = { ...o };
+    if (n.x != null) n.x += dx;
+    if (n.y != null) n.y += dy;
+    if (n.cx != null) n.cx += dx;
+    if (n.cy != null) n.cy += dy;
+    if (n.x1 != null) { n.x1 += dx; n.x2 += dx; n.y1 += dy; n.y2 += dy; }
+    if (n.clip) n.clip = { ...n.clip, x: n.clip.x + dx, y: n.clip.y + dy };
+    return n;
+  });
+}
+
+function creditOps(W, s, k, measure) {
+  const size = 6.5 * k;
+  const tw = measure(CREDIT, size);
+  const padX = 5 * k, h = size * 1.9;
+  const x0 = W / 2 - tw / 2 - padX, y0 = Math.max(s, 4 * k) + 3 * k;
+  return [
+    { t: "pill", x: x0, y: y0, w: tw + 2 * padX, h, c: PALETTE.white },
+    { t: "text", s: CREDIT, x: x0 + padX, y: y0 + h / 2 - size * 0.32, size, c: PALETTE.ink, align: "left" },
+  ];
+}
+
 // Everything needed to draw page `idx` (0-7): its unit (a page, or the
 // spread it belongs to), the unit's width, and the x offset of this page
 // inside that unit.
 export function unitOps(design, idx, W, H, measure, dims) {
   const k = W / REF_W;
+  const s = design.safe === false ? 0 : SAFE_INSET * k;
   const pr = SPREAD_PAIRS.find((p) => p[0] === idx || p[1] === idx);
   const sp = design.spreads && design.spreads[pr[0]];
-  if (sp && sp.on) {
-    const r = layoutUnit(sp, design, 2 * W, H, k, measure, dims, { isSpread: true, isCover: false });
-    return { ...r, UW: 2 * W, off: idx === pr[0] ? 0 : W, isSpread: true, unit: sp, key: "s" + pr[0] };
-  }
-  const page = design.pages[idx];
-  const r = layoutUnit(page, design, W, H, k, measure, dims, { isSpread: false, isCover: idx === 0 });
-  return { ...r, UW: W, off: 0, isSpread: false, unit: page, key: "p" + idx };
+  const isSpread = !!(sp && sp.on);
+  const unit = isSpread ? sp : design.pages[idx];
+  const UW = isSpread ? 2 * W : W;
+  const r = layoutUnit(unit, design, UW - 2 * s, H - 2 * s, k, measure, dims, { isSpread, isCover: !isSpread && idx === 0 });
+  const ops = shiftOps(r.ops, s, s);
+  const hits = r.hits.map((h) => ({ ...h, x: h.x + s, y: h.y + s }));
+  // the back page (page 8) is the left half of the outer spread, or a page of its own
+  if (idx === 7 || (isSpread && pr[0] === 7)) ops.push(...creditOps(W, s, k, measure));
+  return { ops, hits, UW, off: isSpread && idx === pr[1] ? W : 0, isSpread, unit, key: isSpread ? "s" + pr[0] : "p" + idx };
 }
 
 export function translateOps(ops, off) {

@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://wehungout.vercel.app/sitemap.xml
