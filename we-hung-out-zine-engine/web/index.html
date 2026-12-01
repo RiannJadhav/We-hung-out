@@ -1187,7 +1187,7 @@ input[type=range]{width:100%;accent-color:var(--flash-yellow);margin:8px 0 0}
     if(tl&&st!=='closed')tl.textContent=left(st==='waiting'?S.start-Date.now():S.end-Date.now())+(st==='waiting'?' until start':' remaining');
   },1000);
 
-  (function(){var fb=document.getElementById('fb');if(!fb||!CONTACT_EMAIL)return;fb.href='mailto:'+CONTACT_EMAIL+'?subject='+encodeURIComponent('We hung out feedback')+'&body='+encodeURIComponent('What happened:\n\nWhat I expected:\n\nPhone and browser: '+navigator.userAgent);fb.hidden=false;})();
+  (function(){var fb=document.getElementById('fb');if(!fb||!CONTACT_EMAIL)return;fb.href='feedback.html';fb.hidden=false;})();
   if('serviceWorker' in navigator)window.addEventListener('load',function(){navigator.serviceWorker.register('sw.js').catch(function(){});});
 
   /* ---------- start up: restore a roll in progress, photos and design included ---------- */

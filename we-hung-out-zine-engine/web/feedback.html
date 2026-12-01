@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="only light">
+<meta name="theme-color" content="#2b3bff">
+<meta name="robots" content="noindex">
+<title>We hung out: feedback</title>
+<link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
+<script src="contact.js"></script>
+<style>
+@font-face{font-family:"Bricolage Grotesque";font-style:normal;font-weight:200 800;font-display:swap;src:url(fonts/bricolage-var.woff2) format("woff2")}
+@font-face{font-family:"Caveat";font-style:normal;font-weight:600;font-display:swap;src:url(fonts/caveat-600.woff2) format("woff2")}
+:root{--blue:#2b3bff;--yellow:#ffd93b;--paper:#fbfaf6;--ink:#14142b;color-scheme:only light}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:var(--blue);color:var(--paper);font-family:"Bricolage Grotesque",system-ui,sans-serif;font-weight:500;font-size:18px;line-height:1.35}
+main{max-width:480px;margin:0 auto;padding:28px 22px 40px}
+.brand{font-family:"Caveat",cursive;font-size:26px;color:var(--yellow);margin:0 0 4px}
+h1{font-weight:800;letter-spacing:-.035em;line-height:.95;font-size:clamp(40px,12vw,56px);margin:0}
+p{margin:14px 0 0}
+label{display:block;margin-top:22px;font-family:"Caveat",cursive;font-size:26px;color:var(--yellow);line-height:1}
+textarea{width:100%;min-height:170px;margin-top:8px;font:inherit;font-size:17px;color:var(--ink);background:var(--paper);border:0;border-radius:14px;padding:14px 16px;box-shadow:0 4px 0 var(--ink);resize:vertical}
+.btn{display:block;width:100%;text-align:center;text-decoration:none;font:inherit;font-weight:800;font-size:19px;border:0;cursor:pointer;color:var(--ink);background:var(--yellow);border-radius:999px;padding:16px 22px;margin-top:14px;box-shadow:0 5px 0 var(--ink)}
+.btn.alt{background:var(--paper)}
+.btn:active{transform:translateY(4px);box-shadow:0 1px 0 var(--ink)}
+.btn:focus-visible,textarea:focus-visible,a:focus-visible{outline:3px solid var(--paper);outline-offset:3px}
+.tiny{font-size:14px;opacity:.8}
+.msg{min-height:22px;text-align:center;font-size:15px;margin-top:12px}
+a{color:var(--yellow)}
+</style>
+</head>
+<body>
+<main>
+<p class="brand">we hung out</p>
+<h1>Tell us what broke.</h1>
+<p>Or what you loved, or what you wish it did. It goes straight to the person who made it.</p>
+<div id="form">
+<label for="fbtext">Your message</label>
+<textarea id="fbtext" placeholder="What happened, and what did you expect instead?"></textarea>
+<a class="btn" id="gmail" href="#" target="_blank" rel="noopener">Send with Gmail</a>
+<a class="btn alt" id="mail" href="#">Send with my email app</a>
+<button class="btn alt" id="copy" type="button">Copy message</button>
+<p class="msg" id="msg" aria-live="polite"></p>
+<p class="tiny">No email app? Copy your message and send it to <a id="addr" href="#"></a> from anywhere. Your phone and browser type is added so problems can be found; nothing else is collected.</p>
+</div>
+<p class="tiny" id="notset" hidden>Feedback isn't set up yet. Please try again later.</p>
+<p class="tiny"><a href="./">Back to the app</a></p>
+</main>
+<script>
+(function(){
+  var TO=(window.WHO_CONTACT||'').trim(), SUBJ='We hung out feedback';
+  if(!TO){document.getElementById('form').hidden=true;document.getElementById('notset').hidden=false;return;}
+  var ta=document.getElementById('fbtext'), msg=document.getElementById('msg');
+  var addr=document.getElementById('addr'); addr.textContent=TO; addr.href='mailto:'+TO;
+  function body(){return (ta.value.trim()||'(no message)')+'\n\n---\nDevice: '+navigator.userAgent;}
+  function refresh(){
+    document.getElementById('gmail').href='https://mail.google.com/mail/?view=cm&fs=1&to='+encodeURIComponent(TO)+'&su='+encodeURIComponent(SUBJ)+'&body='+encodeURIComponent(body());
+    document.getElementById('mail').href='mailto:'+TO+'?subject='+encodeURIComponent(SUBJ)+'&body='+encodeURIComponent(body());
+  }
+  ta.addEventListener('input',refresh); refresh();
+  function needText(e){if(!ta.value.trim()){e.preventDefault();msg.textContent='Write a message first.';ta.focus();return true;}msg.textContent='';return false;}
+  document.getElementById('gmail').addEventListener('click',function(e){if(!needText(e))refresh();});
+  document.getElementById('mail').addEventListener('click',function(e){if(!needText(e)){refresh();msg.textContent='If nothing opened, this device has no email app set up. Use Gmail or Copy instead.';}});
+  document.getElementById('copy').addEventListener('click',function(e){
+    if(needText(e))return;
+    var t='To: '+TO+'\nSubject: '+SUBJ+'\n\n'+body();
+    function ok(){msg.textContent='Copied. Paste it into an email to '+TO+'.';}
+    function fallback(){var x=document.createElement('textarea');x.value=t;document.body.appendChild(x);x.select();try{document.execCommand('copy');ok();}catch(err){msg.textContent='Couldn’t copy. Select your message and copy it yourself.';}x.remove();}
+    if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(t).then(ok,fallback);}else fallback();
+  });
+})();
+</script>
+</body>
+</html>
