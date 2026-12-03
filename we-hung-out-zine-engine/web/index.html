@@ -305,9 +305,41 @@ input[type=range]{width:100%;accent-color:var(--flash-yellow);margin:8px 0 0}
       var c=document.createElement('canvas');c.width=cw;c.height=ch;
       var x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,cw,ch);x.drawImage(src,0,0,cw,ch);
       if(src.close)src.close();
-      return new Promise(function(res,rej){c.toBlob(function(b){b?res(b):rej(new Error('encode'));},'image/jpeg',0.86);});
+      var st=null;try{st=measure(c);}catch(e){}
+      return new Promise(function(res,rej){c.toBlob(function(b){b?res({blob:b,st:st}):rej(new Error('encode'));},'image/jpeg',0.86);});
     });
   }
+
+  /* ---------- measuring a photo: a look-alike fingerprint, how sharp it is, how bright it is ---------- */
+  function greyOf(src,w,h){
+    var c=document.createElement('canvas');c.width=w;c.height=h;
+    var x=c.getContext('2d');x.drawImage(src,0,0,w,h);
+    var d=x.getImageData(0,0,w,h).data,g=new Float32Array(w*h);
+    for(var i=0;i<w*h;i++)g[i]=(d[i*4]*0.299+d[i*4+1]*0.587+d[i*4+2]*0.114)/255;
+    return g;
+  }
+  // Browsers shrink in one jump with little smoothing, so halve step by step for a fair small copy.
+  function smallCopy(c,maxSide){
+    var cur=c;
+    while(Math.max(cur.width,cur.height)>maxSide*2){
+      var n=document.createElement('canvas');n.width=Math.max(1,Math.round(cur.width/2));n.height=Math.max(1,Math.round(cur.height/2));
+      var x=n.getContext('2d');x.imageSmoothingQuality='high';x.drawImage(cur,0,0,n.width,n.height);cur=n;
+    }
+    return cur;
+  }
+  function measure(c0){
+    var c=smallCopy(c0,160),hg=greyOf(smallCopy(c,9),9,8),h='';
+    for(var y=0;y<8;y++)for(var x=0;x<8;x++)h+=hg[y*9+x]<hg[y*9+x+1]?'1':'0';
+    var sc=160/Math.max(c.width,c.height),w=Math.max(8,Math.round(c.width*sc)),hh=Math.max(8,Math.round(c.height*sc));
+    var g=greyOf(c,w,hh),sum=0,sq=0,n=0,b=0;
+    for(var i=0;i<g.length;i++)b+=g[i];
+    for(var yy=1;yy<hh-1;yy++)for(var xx=1;xx<w-1;xx++){
+      var k=yy*w+xx,l=g[k-1]+g[k+1]+g[k-w]+g[k+w]-4*g[k];sum+=l;sq+=l*l;n++;
+    }
+    var mean=n?sum/n:0;
+    return {h:h,s:n?Math.round((sq/n-mean*mean)*1e6)/1e6:0,b:Math.round(b/g.length*1000)/1000};
+  }
+  function hamming(a,b){if(!a||!b||a.length!==b.length)return 64;var d=0;for(var i=0;i<a.length;i++)if(a[i]!==b[i])d++;return d;}
 
   /* ---------- screens ---------- */
   function home(){
@@ -316,8 +348,24 @@ input[type=range]{width:100%;accent-color:var(--flash-yellow);margin:8px 0 0}
     '<div class="spacer"></div><button class="btn shutter" id="go" style="width:min(58vw,230px);font-size:25px">START A ROLL</button>'+
     '<div style="height:22px"></div><button class="btn alt" id="quick" style="align-self:center">Make a zine now</button>'+
     '<p class="tiny" style="text-align:center;max-width:none">Any photos, any time. No roll needed.</p><div class="spacer"></div>';
-    document.getElementById('go').onclick=function(){S.mode='roll';S.editing=false;S.phase='setup';render();};
+    document.getElementById('go').onclick=function(){S.mode='roll';S.editing=false;S.phase='grab';render();};
     document.getElementById('quick').onclick=function(){S.mode='quick';S.name='My zine';S.photos=[];S.seen={};S.sel=[];S.design=null;S.err=null;S.rejected=[];S.start=0;S.end=0;idbClear();S.phase='quick';save();render();};
+  }
+
+  function grab(){
+    app.innerHTML='<div class="brand">new roll</div><h2 class="mid">Pick your night\u2019s photos</h2>'+
+    '<p>Select everything from the night, even the bad ones. We find the night from when each photo was taken, skip the duplicates and blurry shots, and make your zine from the best.</p>'+
+    (S.err?'<p class="err">'+esc(S.err)+'</p>':'')+
+    '<div class="spacer"></div><input type="file" id="gfile" accept="image/*" multiple hidden>'+
+    '<button class="btn shutter" id="gpick" style="width:min(58vw,230px);font-size:23px">CHOOSE PHOTOS</button>'+
+    '<p class="tiny" style="text-align:center;max-width:none">Your photos stay on this device.</p><div class="spacer"></div>'+
+    '<div style="text-align:center"><button class="link" id="manual">Set the times myself</button></div>'+
+    '<p class="tiny" style="text-align:center;max-width:none">Start a roll before the night and add photos as you go.</p>'+navBar('Back',null,false);
+    var gf=document.getElementById('gfile');
+    document.getElementById('gpick').onclick=function(){gf.click();};
+    gf.onchange=function(){var arr=Array.prototype.slice.call(gf.files);gf.value='';S.err=null;S.findBack='grab';findScan(arr);};
+    document.getElementById('manual').onclick=function(){S.err=null;S.editing=false;S.phase='setup';render();};
+    document.getElementById('nb').onclick=function(){S.err=null;S.phase='home';render();};
   }
 
   function setup(){
@@ -331,7 +379,7 @@ input[type=range]{width:100%;accent-color:var(--flash-yellow);margin:8px 0 0}
     '<div><label for="en">Ends</label><input type="time" id="en" value="'+hhmm(en)+'"></div></div>'+
     '<p class="tiny">Only photos taken between these two times are kept.</p><div class="spacer"></div>'+
     navBar(ed?'Back':'Back',ed?'Save':'Start roll');
-    document.getElementById('nb').onclick=function(){S.phase=ed?'roll':'home';render();};
+    document.getElementById('nb').onclick=function(){S.phase=ed?'roll':'grab';render();};
     document.getElementById('nn').onclick=function(){
       var dv=(document.getElementById('dt').value||ymd(new Date())).split('-');
       var t=function(id){var v=document.getElementById(id).value.split(':');return new Date(+dv[0],+dv[1]-1,+dv[2],+v[0],+v[1],0,0).getTime();};
@@ -383,7 +431,7 @@ input[type=range]{width:100%;accent-color:var(--flash-yellow);margin:8px 0 0}
     file.onchange=function(){addFiles(file.files,false);file.value='';};
     document.getElementById('edit').onclick=function(){S.editing=true;S.phase='setup';render();};
     var fl=document.getElementById('findlink'),ff=document.getElementById('ffile');
-    if(fl&&ff){fl.onclick=function(){ff.click();};ff.onchange=function(){var arr=Array.prototype.slice.call(ff.files);ff.value='';findScan(arr);};}
+    if(fl&&ff){fl.onclick=function(){ff.click();};ff.onchange=function(){var arr=Array.prototype.slice.call(ff.files);ff.value='';S.findBack='roll';findScan(arr);};}
     var fo=document.getElementById('force');
     if(fo)fo.onclick=function(){var files=S.rejected.map(function(r){return r.f;});S.rejected=[];addFiles(files,true);};
     document.getElementById('nb').onclick=function(){S.editing=true;S.phase='setup';render();};
@@ -425,7 +473,7 @@ input[type=range]{width:100%;accent-color:var(--flash-yellow);margin:8px 0 0}
         return idbClear().then(function(){return Promise.all(recs.map(idbPut));}).then(function(){
           S=fresh(d.paper||S.paper);
           S.mode=d.mode==='roll'?'roll':'quick';S.name=String(d.name||'My zine').slice(0,28);S.start=+d.start||0;S.end=+d.end||0;S.paper=d.paper||'A4';
-          S.photos=recs.map(function(r){return {id:r.id,url:URL.createObjectURL(r.blob),blob:r.blob,takenAt:r.takenAt,late:r.late};});
+          S.photos=recs.map(function(r){return {id:r.id,url:URL.createObjectURL(r.blob),blob:r.blob,takenAt:r.takenAt,late:r.late,st:r.st||null};});
           S.photos.sort(function(a,b){return a.takenAt-b.takenAt;});
           S.sel=(d.sel||[]).filter(function(id){return byId(id);});
           S.design=d.design||null;
@@ -487,7 +535,7 @@ input[type=range]{width:100%;accent-color:var(--flash-yellow);margin:8px 0 0}
   var rt=null;
   function scheduleRender(){
     if(rt)return;
-    rt=setTimeout(function(){rt=null;if(['roll','quick','find'].indexOf(S.phase)>-1)keepScroll(render);},200);
+    rt=setTimeout(function(){rt=null;if(['roll','quick','find'].indexOf(S.phase)>-1)keepScroll(render);else if(S.phase==='developing')developing();},200);
   }
   function pool(list,limit,worker,onTick){
     return new Promise(function(resolve){
@@ -519,10 +567,11 @@ input[type=range]{width:100%;accent-color:var(--flash-yellow);margin:8px 0 0}
     return pool(items,CONC,function(it){
       var tp=it.t!=null?Promise.resolve(it.t):readTaken(it.f);
       return tp.then(function(t){
-        return shrink(it.f).then(function(blob){
-          var rec={id:Date.now().toString(36)+Math.random().toString(36).slice(2,8),blob:blob,takenAt:t,late:!!it.late};
+        return shrink(it.f).then(function(out){
+          var blob=out.blob;
+          var rec={id:Date.now().toString(36)+Math.random().toString(36).slice(2,8),blob:blob,takenAt:t,late:!!it.late,st:out.st};
           return idbPut(rec).then(function(){
-            S.photos.push({id:rec.id,url:URL.createObjectURL(blob),blob:blob,takenAt:rec.takenAt,late:rec.late});
+            S.photos.push({id:rec.id,url:URL.createObjectURL(blob),blob:blob,takenAt:rec.takenAt,late:rec.late,st:rec.st});
             if(it.late)S.grace++;
           });
         });
@@ -589,6 +638,7 @@ input[type=range]{width:100%;accent-color:var(--flash-yellow);margin:8px 0 0}
       var big=ss.filter(function(x){return x.items.length>=2;});
       if(!big.length)big=ss;
       big.sort(function(a,b){return b.items.length-a.items.length||b.last-a.last;});
+      if(big.length===1){S.find=null;useSession(big[0]);return;}
       S.find={state:'choose',total:arr.length,sessions:big.slice(0,4)};
       render();
     });
@@ -609,8 +659,8 @@ input[type=range]{width:100%;accent-color:var(--flash-yellow);margin:8px 0 0}
       '<div style="text-align:center"><button class="link" id="manual2">Set the times myself instead</button></div>'+navBar('Back',null,false);
     app.innerHTML=h;
     Array.prototype.forEach.call(document.querySelectorAll('[data-s]'),function(b){b.onclick=function(){useSession(F.sessions[+b.getAttribute('data-s')]);};});
-    document.getElementById('manual2').onclick=function(){S.editing=true;S.phase='setup';render();};
-    document.getElementById('nb').onclick=function(){S.phase='roll';render();};
+    document.getElementById('manual2').onclick=function(){S.editing=!!S.start;S.phase='setup';render();};
+    document.getElementById('nb').onclick=function(){S.phase=S.findBack||'grab';render();};
   }
   function useSession(sess){
     var start=Math.floor(sess.first/60000)*60000-5*60000;
@@ -619,8 +669,87 @@ input[type=range]{width:100%;accent-color:var(--flash-yellow);margin:8px 0 0}
     S.mode='roll';S.name=nightName(sess.first,sess.last);S.start=start;S.end=end;
     S.photos=[];S.seen={};S.grace=0;S.sel=[];S.design=null;S.rejected=[];S.err=null;S.editing=false;S.find=null;
     sess.items.forEach(function(it){S.seen[it.k]=1;});
-    S.busy=sess.items.length;S.prep={done:0,total:sess.items.length};S.phase='roll';save();render();
-    idbClear().then(function(){return ingest(sess.items);}).then(finish);
+    autoDevelop(sess.items);
+  }
+
+  /* ---------- automatic picks: skip look-alikes and blurry shots, spread the best across the night ---------- */
+  function autoPick(){
+    var ph=S.photos.slice().sort(function(a,b){return a.takenAt-b.takenAt;}),groups=[],cur=null;
+    ph.forEach(function(p){
+      var h=p.st&&p.st.h,last=cur&&cur[cur.length-1];
+      if(last&&p.takenAt-last.takenAt<=180000&&h&&hamming(h,last.st&&last.st.h)<=10)cur.push(p);
+      else{cur=[p];groups.push(cur);}
+    });
+    var sharps=ph.map(function(p){return p.st?p.st.s:0;}).sort(function(a,b){return a-b;});
+    var med=sharps[Math.floor(sharps.length/2)]||0;
+    function rank(s){var k=0;while(k<sharps.length&&sharps[k]<s)k++;return sharps.length>1?k/(sharps.length-1):1;}
+    function score(p,size){
+      if(!p.st)return 0.5;
+      var b=p.st.b,sc=rank(p.st.s)+0.25*Math.min(1,Math.log(size)/Math.LN2/3);
+      if(b<0.08||b>0.94)sc-=0.5;else if(b<0.15||b>0.88)sc-=0.2;
+      return sc;
+    }
+    var reps=groups.map(function(g){
+      var best=g[0],bs=-9;g.forEach(function(p){var v=score(p,g.length);if(v>bs){bs=v;best=p;}});
+      return {p:best,sc:bs,blurry:!!(best.st&&med>0&&best.st.s<0.3*med)};
+    });
+    var ok=reps.filter(function(r){return !r.blurry;}),blurry=reps.length-ok.length;
+    var need=Math.min(8,reps.length);
+    if(ok.length<need){
+      var extra=reps.filter(function(r){return r.blurry;}).sort(function(a,b){return b.sc-a.sc;}).slice(0,need-ok.length);
+      blurry-=extra.length;ok=ok.concat(extra).sort(function(a,b){return a.p.takenAt-b.p.takenAt;});
+    }
+    var n=ok.length,target=n<=8?n:Math.min(12,8+Math.floor((n-8)/3)),chosen=[];
+    for(var c=0;c<target;c++){
+      var part=ok.slice(Math.floor(c*n/target),Math.floor((c+1)*n/target)),top=part[0];
+      part.forEach(function(r){if(r.sc>top.sc)top=r;});
+      if(top)chosen.push(top);
+    }
+    var cover=chosen.slice().sort(function(a,b){return b.sc-a.sc;})[0];
+    var sel=cover?[cover.p.id].concat(chosen.filter(function(r){return r!==cover;}).map(function(r){return r.p.id;})):[];
+    return {sel:sel,info:{total:ph.length,dupes:ph.length-reps.length,blurry:blurry,picked:sel.length}};
+  }
+  // Little time stickers on every photo page except the cover.
+  function addTimeStickers(d){
+    function t(unit){var sl=unit.slots&&unit.slots[unit.slots.length-1],p=sl&&byId(sl.pid);return p?fmt(p.takenAt):null;}
+    SPAIRS.forEach(function(pr){
+      var L=pr[0],sp=d.spreads[L];
+      if(sp&&sp.on){if(L!==7){var tx=t(sp);if(tx)sp.items.push(mkItem(tx,.27,.93,12,{bg:'white',icon:'clock'}));}return;}
+      pr.forEach(function(ix){
+        var pg=d.pages[ix];if(ix===0||pg.layout==='0'||!pg.slots.length)return;
+        var tx2=t(pg);if(tx2)pg.items.push(mkItem(tx2,.3,ix===7?.07:.93,12,{bg:'white',icon:'clock'}));
+      });
+    });
+    return d;
+  }
+  function autoDevelop(items){
+    clearInterval(timer);
+    S.autoInfo=null;S.idx=0;S.stage=0;S.phase='developing';
+    S.busy=items.length;S.prep={done:0,total:items.length};render();
+    var t0=Date.now();
+    idbClear().then(function(){return ingest(items);}).then(function(failed){
+      S.busy=0;S.prep=null;
+      S.photos.sort(function(a,b){return a.takenAt-b.takenAt;});
+      if(!S.photos.length)throw new Error('none');
+      var spent=Math.min(Date.now()-t0,STAGE_MS);
+      developing();
+      // The wait is part of the product: all five stages always play.
+      timer=setInterval(function(){if(S.stage<STAGES.length-1){S.stage++;developing();}},STAGE_MS);
+      var res=autoPick();
+      S.sel=res.sel;S.autoInfo=res.info;
+      if(failed)S.err=failed+' photo'+(failed>1?'s':'')+' couldn\u2019t be read.';
+      var prep=Promise.all(S.sel.map(function(id){return loadImgEl(byId(id));})).then(function(){
+        S.design=addTimeStickers(autoDesign());
+        return prepareAssets();
+      });
+      return Promise.all([prep,wait(STAGE_MS*STAGES.length-spent)]);
+    }).then(function(){
+      clearInterval(timer);S.phase='ready';save();render();
+    }).catch(function(e){
+      clearInterval(timer);S.busy=0;S.prep=null;console.error(e);
+      if(S.photos.length){S.err='Something went wrong: '+(e&&e.message?e.message:e);S.phase='pick';save();render();}
+      else{S.err='We couldn\u2019t read those photos. Try JPEG or PNG photos.';S.start=0;S.end=0;S.phase='grab';render();}
+    });
   }
 
   function pick(){
@@ -735,6 +864,7 @@ input[type=range]{width:100%;accent-color:var(--flash-yellow);margin:8px 0 0}
     var frames='';for(var i=0;i<STAGES.length;i++)frames+='<div class="frame'+(i<S.stage?' done':i===S.stage?' now':'')+'"></div>';
     app.innerHTML='<div class="brand">'+esc(S.name)+'</div><h2 class="mid">Developing your night</h2>'+
       '<div class="film">'+frames+'</div><p class="note" style="font-size:30px">'+STAGES[S.stage]+'</p>'+
+      (S.prep?'<div class="prog"><i style="width:'+(S.prep.total?Math.round(100*S.prep.done/S.prep.total):0)+'%"></i></div><p class="tiny">'+S.prep.done+' of '+S.prep.total+' photos</p>':'')+
       '<p class="tiny">Hang tight. Keep this tab open.</p>';
   }
   function prepareAssets(){
@@ -743,7 +873,7 @@ input[type=range]{width:100%;accent-color:var(--flash-yellow);margin:8px 0 0}
   }
   function develop(){
     if(!S.sel.filter(byId).length)return;
-    S.idx=0;S.phase='developing';S.stage=0;S.err=null;render();
+    S.autoInfo=null;S.idx=0;S.phase='developing';S.stage=0;S.err=null;render();
     timer=setInterval(function(){if(S.stage<STAGES.length-1){S.stage++;developing();}},STAGE_MS);
     // The wait is part of the product: never skip the animation, even when everything is ready sooner.
     var prep=Promise.all(S.sel.filter(byId).map(function(id){return loadImgEl(byId(id));})).then(function(){
@@ -839,10 +969,18 @@ input[type=range]{width:100%;accent-color:var(--flash-yellow);margin:8px 0 0}
       .then(function(){S.dlBusy=false;});
   }
 
+  function autoWhy(a){
+    var bits=[];
+    if(a.dupes)bits.push(a.dupes+' look-alike'+(a.dupes>1?'s':''));
+    if(a.blurry)bits.push(a.blurry+' blurry');
+    return bits.length?', skipping '+bits.join(' and '):'';
+  }
   function ready(){
     var cells='';for(var i=0;i<8;i++)cells+='<button class="pvc" data-go="'+i+'" aria-label="Edit page '+(i+1)+'"><canvas data-i="'+i+'" data-w="240"></canvas><span>'+(i+1)+'</span></button>';
     app.innerHTML='<div class="brand">'+esc(S.name)+'</div><h1 class="mid" style="font-weight:800;letter-spacing:-.035em;line-height:.92;margin:0">Your zine is ready.</h1>'+
-      '<p>Here are your 8 pages. Download it as it is, or tap a page to adjust it.</p>'+
+      (S.autoInfo?'<p>We picked '+S.autoInfo.picked+' of your '+S.autoInfo.total+' photos'+autoWhy(S.autoInfo)+'. Download it as it is, or tap a page to adjust it.</p><div><button class="link" id="repick" style="padding-left:0">Change the picks</button></div>':
+      '<p>Here are your 8 pages. Download it as it is, or tap a page to adjust it.</p>')+
+      (S.err?'<p class="err">'+esc(S.err)+'</p>':'')+
       '<div class="pvgrid">'+cells+'</div>'+
       '<label>Paper</label><div class="seg"><button data-p="A4" class="'+(S.paper==='A4'?'sel':'')+'">A4</button><button data-p="A3" class="'+(S.paper==='A3'?'sel':'')+'">A3</button><button data-p="LETTER" class="'+(S.paper==='LETTER'?'sel':'')+'">US Letter</button></div>'+
       '<div style="height:16px"></div><button class="btn" id="dl" style="width:100%">Download as is (PDF)</button>'+
@@ -855,6 +993,7 @@ input[type=range]{width:100%;accent-color:var(--flash-yellow);margin:8px 0 0}
     Array.prototype.forEach.call(document.querySelectorAll('.pvc'),function(b){b.onclick=function(){S.idx=+b.getAttribute('data-go');S.phase='custom';render();};});
     Array.prototype.forEach.call(document.querySelectorAll('.seg button'),function(b){b.onclick=function(){S.paper=b.getAttribute('data-p');save();keepScroll(ready);};});
     document.getElementById('dl').onclick=download;
+    var rp=document.getElementById('repick');if(rp)rp.onclick=function(){S.err=null;S.phase='pick';render();};
     document.getElementById('cu').onclick=function(){S.phase='custom';render();};
     document.getElementById('fold').onclick=function(){S.back='ready';S.phase='fold';render();};
     document.getElementById('savefile').onclick=function(){saveFile('dlmsg');};
@@ -1168,7 +1307,7 @@ input[type=range]{width:100%;accent-color:var(--flash-yellow);margin:8px 0 0}
   /* ---------- router, logo, timers ---------- */
   function render(){
     var p=S.phase;
-    if(p==='home')home();else if(p==='setup')setup();
+    if(p==='home')home();else if(p==='grab')grab();else if(p==='setup')setup();
     else if(p==='roll')roll();else if(p==='quick')quick();else if(p==='find')findScreen();
     else if(p==='pick')pick();else if(p==='developing')developing();
     else if(p==='ready'){if(S.design&&!validDesign())S.design=null;if(!S.design||!window.ZineEngine){S.phase=S.photos.length?'pick':(S.mode==='quick'?'quick':'roll');return render();}ready();}
@@ -1199,7 +1338,7 @@ input[type=range]{width:100%;accent-color:var(--flash-yellow);margin:8px 0 0}
     idbAll().then(function(recs){
       recs.sort(function(a,b){return a.takenAt-b.takenAt;});
       S.mode=m.mode||'roll';S.name=m.name;S.start=m.start||0;S.end=m.end||0;S.grace=m.grace||0;S.paper=m.paper||'A4';S.design=m.design||null;
-      S.photos=recs.map(function(r){return {id:r.id,url:URL.createObjectURL(r.blob),blob:r.blob,takenAt:r.takenAt,late:r.late};});
+      S.photos=recs.map(function(r){return {id:r.id,url:URL.createObjectURL(r.blob),blob:r.blob,takenAt:r.takenAt,late:r.late,st:r.st||null};});
       S.sel=(m.sel||[]).filter(function(id){return byId(id);});
       var base=S.mode==='quick'?'quick':'roll';
       S.phase=S.photos.length?(m.phase==='ready'&&S.design?'ready':m.phase==='pick'||m.phase==='ready'?'pick':base):base;
