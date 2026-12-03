@@ -1,7 +1,7 @@
 // Network-first service worker: the site always loads the newest version
 // when online (so updates show up in the installed app too), and falls
 // back to the last copy it saw when offline.
-var CACHE = 'who-v5';
+var CACHE = 'who-v6';
 var SHELL = ['./', 'index.html', 'manifest.webmanifest', 'icons/icon-192.png',
   'fonts/bricolage-var.woff2', 'fonts/caveat-600.woff2'];
 
