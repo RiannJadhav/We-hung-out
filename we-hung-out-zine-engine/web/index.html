@@ -164,12 +164,19 @@ input[type=range]{width:100%;accent-color:var(--flash-yellow);margin:8px 0 0}
 .mainpv canvas{touch-action:none;cursor:grab}.mainpv.spread{max-width:100%}.chip[disabled]{opacity:.35;cursor:default}
 .msg{min-height:22px;text-align:center;font-size:15px;margin:10px 0 0}
 .msg a{color:var(--flash-yellow)}
+.offline{position:fixed;left:50%;top:12px;transform:translateX(-50%);z-index:50;background:var(--ink);color:var(--print-white);font-size:14px;padding:8px 14px;border-radius:999px;box-shadow:0 4px 0 rgba(0,0,0,.25);max-width:calc(100% - 32px);text-align:center}
+.warn{background:rgba(20,20,43,.35);border-radius:14px;padding:10px 14px;font-size:15px;margin-top:14px}
+.warn b{color:var(--flash-yellow)}
+.shgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:16px}
+.shgrid img{width:100%;display:block;border-radius:10px;box-shadow:0 4px 0 var(--ink);background:var(--ink)}
 </style>
 <script>window.va=window.va||function(){(window.vaq=window.vaq||[]).push(arguments);};</script>
 <script defer src="/_vercel/insights/script.js"></script>
 </head>
 <body>
 <header class="top"><button class="logo" id="logo" aria-label="We hung out - start over">WHO</button></header>
+<div class="offline" id="offline" hidden>You’re offline. Your photos are safe on this device.</div>
+<noscript><p style="padding:24px">We hung out needs JavaScript turned on to work.</p></noscript>
 <main id="app" aria-live="polite">
 <div class="brand">we hung out</div><h1 class="big">Turn your night into a zine.</h1>
 <p>Start a roll. Take photos like normal. When it ends, we develop your night into something you can hold.</p>
@@ -180,7 +187,7 @@ input[type=range]{width:100%;accent-color:var(--flash-yellow);margin:8px 0 0}
   var app=document.getElementById('app');
   // Where feedback goes. Put an email address between the quotes to switch the Feedback link on.
   var CONTACT_EMAIL='iamriannjadhav@gmail.com';
-  var MAX_GRACE=5, MAX_PX=2000, QUICK_MAX=40, CONC=3, GAP=2*3600000, STAGE_MS=2200, SLACK=120000, LATE_MS=30*60000;
+  var AUTO_MAX=250, MAX_GRACE=5, MAX_PX=2000, QUICK_MAX=40, CONC=3, GAP=2*3600000, STAGE_MS=2200, SLACK=120000, LATE_MS=30*60000;
   var STAGES=["Finding your photos...","Removing duplicates...","Finding the best moments...","Building your story...","Composing your zine..."];
   var FONTS=[['slab','Slab'],['bold','Bold'],['hand','Hand'],['serif','Serif'],['type','Type']];
   var COLORS={ink:'#1a1a1a',white:'#ffffff',yellow:'#ffd93b',blue:'#2b3bff',blush:'#ff8fb1'};
@@ -203,7 +210,7 @@ input[type=range]{width:100%;accent-color:var(--flash-yellow);margin:8px 0 0}
     if(!S.start&&S.mode!=='quick')return;
     var base=S.mode==='quick'?'quick':'roll',ph=S.phase;
     if(ph==='developing')ph='pick';
-    else if(ph==='custom'||ph==='fold')ph=S.design?'ready':base;
+    else if(ph==='custom'||ph==='fold'||ph==='share')ph=S.design?'ready':base;
     else if(ph==='setup'||ph==='home'||ph==='roll'||ph==='quick')ph=base;
     try{localStorage.setItem('whoRoll3',JSON.stringify({mode:S.mode,phase:ph,name:S.name,start:S.start,end:S.end,grace:S.grace,sel:S.sel,paper:S.paper,design:S.design}));}catch(e){}
   }
@@ -220,7 +227,7 @@ input[type=range]{width:100%;accent-color:var(--flash-yellow);margin:8px 0 0}
     });
     return dbp;
   }
-  function idbPut(rec){return db().then(function(d){return new Promise(function(res,rej){var t=d.transaction('photos','readwrite');t.objectStore('photos').put(rec);t.oncomplete=res;t.onerror=function(){rej(t.error);};});}).catch(function(){});}
+  function idbPut(rec){return db().then(function(d){return new Promise(function(res,rej){var t=d.transaction('photos','readwrite');t.objectStore('photos').put(rec);t.oncomplete=function(){res(true);};t.onerror=function(){rej(t.error);};t.onabort=function(){rej(t.error);};});}).catch(function(){S.unsaved=true;return false;});}
   function idbAll(){return db().then(function(d){return new Promise(function(res,rej){var q=d.transaction('photos').objectStore('photos').getAll();q.onsuccess=function(){res(q.result||[]);};q.onerror=function(){rej(q.error);};});}).catch(function(){return [];});}
   function idbDel(id){return db().then(function(d){return new Promise(function(res){var t=d.transaction('photos','readwrite');t.objectStore('photos').delete(id);t.oncomplete=res;t.onerror=res;});}).catch(function(){});}
   function idbClear(){return db().then(function(d){return new Promise(function(res){var t=d.transaction('photos','readwrite');t.objectStore('photos').clear();t.oncomplete=res;t.onerror=res;});}).catch(function(){});}
@@ -237,6 +244,14 @@ input[type=range]{width:100%;accent-color:var(--flash-yellow);margin:8px 0 0}
   function state(){var n=Date.now();return n>=S.end?'closed':n<S.start?'waiting':'active';}
   function wait(ms){return new Promise(function(r){setTimeout(r,ms);});}
   function byId(id){return S.photos.filter(function(p){return p.id===id;})[0];}
+  function friendly(e){
+    var m=e&&e.message?e.message:String(e||'');
+    if(navigator.onLine===false)return 'You seem to be offline. Connect to the internet and try again.';
+    if(m==='photo')return 'One of your photos couldn\u2019t be opened. Try picking it again.';
+    if(/QuotaExceeded|quota/i.test(m))return 'Your phone is out of storage space. Free some up and try again.';
+    if(/^Could not/.test(m))return m;
+    return 'Something went wrong. Try again, and if it keeps happening, tell us through Feedback at the bottom of the page.';
+  }
   function keepScroll(fn){var y=window.scrollY;fn();window.scrollTo(0,y);}
   function navBar(back,next,nextOff,sticky){
     var h='<div class="nav">'+(back?'<button class="btn alt" id="nb">'+back+'</button>':'')+(next?'<button class="btn" id="nn"'+(nextOff?' disabled':'')+'>'+next+'</button>':'')+'</div>';
@@ -347,7 +362,8 @@ input[type=range]{width:100%;accent-color:var(--flash-yellow);margin:8px 0 0}
     '<p>Start a roll. Take photos like normal. When it ends, we develop your night into something you can hold.</p>'+
     '<div class="spacer"></div><button class="btn shutter" id="go" style="width:min(58vw,230px);font-size:25px">START A ROLL</button>'+
     '<div style="height:22px"></div><button class="btn alt" id="quick" style="align-self:center">Make a zine now</button>'+
-    '<p class="tiny" style="text-align:center;max-width:none">Any photos, any time. No roll needed.</p><div class="spacer"></div>';
+    '<p class="tiny" style="text-align:center;max-width:none">Any photos, any time. No roll needed.</p><div class="spacer"></div>'+
+    (/FBAN|FBAV|Instagram|Line\/|WhatsApp|MicroMessenger|Snapchat|; wv\)/i.test(navigator.userAgent)?'<p class="warn">Opened from another app? Downloads may not work here. Tap the \u2026 or share menu and choose <b>Open in browser</b>.</p>':'');
     document.getElementById('go').onclick=function(){S.mode='roll';S.editing=false;S.phase='grab';render();};
     document.getElementById('quick').onclick=function(){S.mode='quick';S.name='My zine';S.photos=[];S.seen={};S.sel=[];S.design=null;S.err=null;S.rejected=[];S.start=0;S.end=0;idbClear();S.phase='quick';save();render();};
   }
@@ -647,7 +663,7 @@ input[type=range]{width:100%;accent-color:var(--flash-yellow);margin:8px 0 0}
     var F=S.find||{state:'choose',sessions:[],total:0},h='<div class="brand">new roll</div>';
     if(F.state==='scan'){
       var pct=F.total?Math.round(100*F.done/F.total):0;
-      app.innerHTML=h+'<h2 class="mid">Reading your photos</h2><p>Looking at when each one was taken.</p><div class="prog"><i style="width:'+pct+'%"></i></div><p class="tiny">'+F.done+' of '+F.total+'</p>';
+      app.innerHTML=h+'<h2 class="mid">Reading your photos</h2><p>Looking at when each one was taken.</p><div class="prog"><i style="width:'+pct+'%"></i></div><p class="tiny">'+F.done+' of '+F.total+(F.total>60?'. Big batches can take a minute, keep this tab open.':'')+'</p>';
       return;
     }
     var n=F.sessions.length;
@@ -668,8 +684,10 @@ input[type=range]{width:100%;accent-color:var(--flash-yellow);margin:8px 0 0}
     end=Math.max(sess.last+60000,Math.min(end,Date.now()));
     S.mode='roll';S.name=nightName(sess.first,sess.last);S.start=start;S.end=end;
     S.photos=[];S.seen={};S.grace=0;S.sel=[];S.design=null;S.rejected=[];S.err=null;S.editing=false;S.find=null;
-    sess.items.forEach(function(it){S.seen[it.k]=1;});
-    autoDevelop(sess.items);
+    var items=sess.items;
+    if(items.length>AUTO_MAX){var keep=[];for(var q=0;q<AUTO_MAX;q++)keep.push(items[Math.floor(q*items.length/AUTO_MAX)]);S.trimmed=items.length;items=keep;}else S.trimmed=0;
+    items.forEach(function(it){S.seen[it.k]=1;});
+    autoDevelop(items);
   }
 
   /* ---------- automatic picks: skip look-alikes and blurry shots, spread the best across the night ---------- */
@@ -724,7 +742,7 @@ input[type=range]{width:100%;accent-color:var(--flash-yellow);margin:8px 0 0}
   }
   function autoDevelop(items){
     clearInterval(timer);
-    S.autoInfo=null;S.idx=0;S.stage=0;S.phase='developing';
+    S.autoInfo=null;S.unsaved=false;S.idx=0;S.stage=0;S.phase='developing';
     S.busy=items.length;S.prep={done:0,total:items.length};render();
     var t0=Date.now();
     idbClear().then(function(){return ingest(items);}).then(function(failed){
@@ -747,7 +765,7 @@ input[type=range]{width:100%;accent-color:var(--flash-yellow);margin:8px 0 0}
       clearInterval(timer);S.phase='ready';save();render();
     }).catch(function(e){
       clearInterval(timer);S.busy=0;S.prep=null;console.error(e);
-      if(S.photos.length){S.err='Something went wrong: '+(e&&e.message?e.message:e);S.phase='pick';save();render();}
+      if(S.photos.length){S.err=friendly(e);S.phase='pick';save();render();}
       else{S.err='We couldn\u2019t read those photos. Try JPEG or PNG photos.';S.start=0;S.end=0;S.phase='grab';render();}
     });
   }
@@ -838,7 +856,7 @@ input[type=range]{width:100%;accent-color:var(--flash-yellow);margin:8px 0 0}
       }
     }
     pages.forEach(function(pg,ix){if(pg.layout==='0'&&ix===7)pg.items.push(mkItem('Fin.',.5,.5,56));});
-    var title=[mkItem(S.name,.5,.88,26,{upper:true}),mkItem(fmtDate(S.start||Date.now()),.5,.945,12)];
+    var title=[mkItem(S.name,.5,.88,Math.max(12,Math.min(26,Math.round(200/Math.max(1,S.name.length)))),{upper:true}),mkItem(fmtDate(S.start||Date.now()),.5,.945,12)];
     if(spreads[7].on){title.forEach(function(it){it.cx=.5+it.cx/2;});spreads[7].items=title;}
     else if(pages[0].layout!=='0')pages[0].items=title;
     return {v:2,safe:true,frame:'none',font:'slab',capSize:10,textBg:'ink',spreads:spreads,pages:pages};
@@ -884,7 +902,7 @@ input[type=range]{width:100%;accent-color:var(--flash-yellow);margin:8px 0 0}
       clearInterval(timer);S.phase='ready';save();render();
     }).catch(function(e){
       clearInterval(timer);console.error(e);
-      S.err='Something went wrong: '+(e&&e.message?e.message:e);S.phase='pick';render();
+      S.err=friendly(e);S.phase='pick';render();
     });
   }
 
@@ -965,8 +983,91 @@ input[type=range]{width:100%;accent-color:var(--flash-yellow);margin:8px 0 0}
       var a=document.createElement('a');a.href=S.dlUrl;a.download=fname();a.rel='noopener';document.body.appendChild(a);a.click();a.remove();
       var inApp=/FBAN|FBAV|Instagram|Line\/|WhatsApp|MicroMessenger|; wv\)/i.test(navigator.userAgent);
       msg.innerHTML=(inApp?'Downloads often fail inside chat apps. Open this page in Chrome or Safari. ':'Download started. ')+'Didn\u2019t start? <a href="'+S.dlUrl+'" download="'+esc(fname())+'">Tap here to save</a>.';
-    }).catch(function(e){console.error(e);msg.textContent='Couldn\u2019t make the PDF: '+(e&&e.message?e.message:e);})
+    }).catch(function(e){console.error(e);msg.textContent='Couldn\u2019t make the PDF. '+friendly(e);})
       .then(function(){S.dlBusy=false;});
+  }
+
+  /* ---------- share as images: story-sized pictures of the zine ---------- */
+  var shareCache=null;
+  function shareKey(){return JSON.stringify([S.design,S.paper,S.name]);}
+  function storyBase(c,W,H){
+    c.fillStyle='#2b3bff';c.fillRect(0,0,W,H);
+    c.fillStyle='#ffd93b';c.font='600 64px Caveat, cursive';c.textAlign='center';c.textBaseline='alphabetic';
+    c.fillText('we hung out',W/2,150);
+    c.fillStyle='rgba(251,250,246,.8)';c.font='500 30px "Bricolage Grotesque", Arial, sans-serif';
+    c.fillText('wehungout.vercel.app',W/2,H-80);
+  }
+  function framed(c,src,x,y,w,h){
+    c.fillStyle='#14142b';c.fillRect(x+10,y+12,w,h);
+    c.drawImage(src,x,y,w,h);
+  }
+  function storyPage(i){
+    var W=1080,H=1920,cv=document.createElement('canvas');cv.width=W;cv.height=H;
+    var c=cv.getContext('2d');storyBase(c,W,H);
+    var pg=document.createElement('canvas');paintPage(pg,i,1600,{});
+    var w=880,h=Math.round(w*pg.height/pg.width);
+    if(h>1420){h=1420;w=Math.round(h*pg.width/pg.height);}
+    framed(c,pg,(W-w)/2,(H-h)/2+10,w,h);
+    c.fillStyle='#fbfaf6';c.font='600 40px Caveat, cursive';c.textAlign='center';
+    c.fillText('page '+(i+1)+' of 8',W/2,(H+h)/2+90);
+    return cv;
+  }
+  function storyAll(){
+    var W=1080,H=1920,cv=document.createElement('canvas');cv.width=W;cv.height=H;
+    var c=cv.getContext('2d');storyBase(c,W,H);
+    c.fillStyle='#fbfaf6';c.font='800 66px "Bricolage Grotesque", Arial, sans-serif';c.textAlign='center';
+    var t=S.name.length>22?S.name.slice(0,21)+'\u2026':S.name;c.fillText(t,W/2,250);
+    var gap=36,cols=2,cw=(W-160-gap)/cols,pg0=document.createElement('canvas');paintPage(pg0,0,600,{});
+    var ch=cw*pg0.height/pg0.width,top=300,rows=4,need=rows*ch+(rows-1)*gap;
+    if(need>H-top-150){var sc=(H-top-150)/need;cw*=sc;ch*=sc;gap*=sc;}
+    var left=(W-(cols*cw+gap))/2;
+    for(var i=0;i<8;i++){
+      var pg=i?document.createElement('canvas'):pg0;if(i)paintPage(pg,i,600,{});
+      framed(c,pg,left+(i%2)*(cw+gap),top+Math.floor(i/2)*(ch+gap),cw,ch);
+    }
+    return cv;
+  }
+  function toBlobP(cv){return new Promise(function(res){cv.toBlob(res,'image/jpeg',0.9);});}
+  function buildShare(){
+    var key=shareKey();
+    if(shareCache&&shareCache.key===key)return Promise.resolve(shareCache);
+    var fonts=document.fonts?Promise.all([document.fonts.load('600 64px Caveat'),document.fonts.load('800 66px "Bricolage Grotesque"')]).catch(function(){}):Promise.resolve();
+    return Promise.all([fonts,prepareAssets()]).then(function(){
+      var cvs=[storyAll()];for(var i=0;i<8;i++)cvs.push(storyPage(i));
+      return Promise.all(cvs.map(toBlobP));
+    }).then(function(blobs){
+      if(shareCache)shareCache.urls.forEach(function(u){URL.revokeObjectURL(u);});
+      var base=fname().replace(/\.pdf$/,'');
+      var files=blobs.map(function(b,i){return new File([b],base+'-'+(i?'page-'+i:'all')+'.jpg',{type:'image/jpeg'});});
+      shareCache={key:key,files:files,urls:blobs.map(function(b){return URL.createObjectURL(b);})};
+      return shareCache;
+    });
+  }
+  function canShareFiles(files){try{return !!(navigator.canShare&&navigator.share&&navigator.canShare({files:files}));}catch(e){return false;}}
+  function shareScreen(){
+    app.innerHTML='<div class="brand">'+esc(S.name)+'</div><h2 class="mid">Share as images</h2>'+
+      '<p>Story-sized pictures of your zine: the whole thing, then each page.</p><div id="shbody"><p class="note" style="font-size:28px">Making your images...</p></div>'+navBar('Back',null,false);
+    document.getElementById('nb').onclick=function(){S.phase='ready';render();};
+    buildShare().then(function(sc){
+      if(S.phase!=='share')return;
+      var can=canShareFiles(sc.files);
+      var h='<button class="btn" id="shall" style="width:100%">'+(can?'Share or save all 9':'Download all 9')+'</button><p class="msg" id="shmsg"></p>'+
+        '<p class="tiny" style="margin-top:6px">'+(can?'On iPhone, pick \u201cSave 9 images\u201d to put them in Photos, or share straight to Instagram.':'Or right-click or long-press any picture to save just that one.')+'</p><div class="shgrid">';
+      sc.urls.forEach(function(u,i){h+='<a href="'+u+'" download="'+esc(sc.files[i].name)+'"><img alt="'+(i?'Page '+i:'All 8 pages')+'" src="'+u+'"></a>';});
+      document.getElementById('shbody').innerHTML=h+'</div>';
+      document.getElementById('shall').onclick=function(){
+        var msg=document.getElementById('shmsg');
+        if(can){
+          navigator.share({files:sc.files,title:S.name}).catch(function(e){if(e&&e.name!=='AbortError')msg.textContent='Sharing didn\u2019t work here. Long-press a picture to save it.';});
+          return;
+        }
+        sc.urls.forEach(function(u,i){setTimeout(function(){var a=document.createElement('a');a.href=u;a.download=sc.files[i].name;document.body.appendChild(a);a.click();a.remove();},i*350);});
+        msg.textContent='Downloading 9 pictures. Your browser may ask to allow several downloads.';
+      };
+    }).catch(function(e){
+      console.error(e);var b=document.getElementById('shbody');
+      if(b)b.innerHTML='<p class="err">Couldn\u2019t make the images. '+esc(friendly(e))+'</p>';
+    });
   }
 
   function autoWhy(a){
@@ -981,10 +1082,13 @@ input[type=range]{width:100%;accent-color:var(--flash-yellow);margin:8px 0 0}
       (S.autoInfo?'<p>We picked '+S.autoInfo.picked+' of your '+S.autoInfo.total+' photos'+autoWhy(S.autoInfo)+'. Download it as it is, or tap a page to adjust it.</p><div><button class="link" id="repick" style="padding-left:0">Change the picks</button></div>':
       '<p>Here are your 8 pages. Download it as it is, or tap a page to adjust it.</p>')+
       (S.err?'<p class="err">'+esc(S.err)+'</p>':'')+
+      (S.trimmed&&S.autoInfo?'<p class="warn">That night had '+S.trimmed+' photos, so we looked at '+AUTO_MAX+' of them, spread across the night.</p>':'')+
+      (S.unsaved?'<p class="warn"><b>Heads up:</b> your phone wouldn\u2019t let us save the photos, so this zine disappears if you close the tab. Download the PDF before you leave.</p>':'')+
       '<div class="pvgrid">'+cells+'</div>'+
       '<label>Paper</label><div class="seg"><button data-p="A4" class="'+(S.paper==='A4'?'sel':'')+'">A4</button><button data-p="A3" class="'+(S.paper==='A3'?'sel':'')+'">A3</button><button data-p="LETTER" class="'+(S.paper==='LETTER'?'sel':'')+'">US Letter</button></div>'+
       '<div style="height:16px"></div><button class="btn" id="dl" style="width:100%">Download as is (PDF)</button>'+
       '<div style="height:12px"></div><button class="btn alt" id="cu" style="width:100%">Customize</button>'+
+      '<div style="height:12px"></div><button class="btn alt" id="share" style="width:100%">Share as images</button>'+
       '<p class="msg" id="dlmsg"></p>'+
       '<div style="text-align:center"><button class="link" id="fold">How to fold it</button><br><button class="link" id="savefile">Save a copy to keep editing later</button></div>'+
       '<p class="tiny" style="text-align:center">Print single-sided on one sheet, landscape, at 100% size (no "fit to page"). A3 is best printed at a print shop.</p>'+
@@ -995,6 +1099,7 @@ input[type=range]{width:100%;accent-color:var(--flash-yellow);margin:8px 0 0}
     document.getElementById('dl').onclick=download;
     var rp=document.getElementById('repick');if(rp)rp.onclick=function(){S.err=null;S.phase='pick';render();};
     document.getElementById('cu').onclick=function(){S.phase='custom';render();};
+    document.getElementById('share').onclick=function(){S.phase='share';render();};
     document.getElementById('fold').onclick=function(){S.back='ready';S.phase='fold';render();};
     document.getElementById('savefile').onclick=function(){saveFile('dlmsg');};
     repaintAll();
@@ -1312,6 +1417,7 @@ input[type=range]{width:100%;accent-color:var(--flash-yellow);margin:8px 0 0}
     else if(p==='pick')pick();else if(p==='developing')developing();
     else if(p==='ready'){if(S.design&&!validDesign())S.design=null;if(!S.design||!window.ZineEngine){S.phase=S.photos.length?'pick':(S.mode==='quick'?'quick':'roll');return render();}ready();}
     else if(p==='custom'){if(!S.design||!window.ZineEngine){S.phase='ready';return render();}hist=[];S.esel=null;custom();}
+    else if(p==='share'){if(!S.design||!window.ZineEngine){S.phase='ready';return render();}shareScreen();}
     else foldScreen();
     window.scrollTo(0,0);
   }
@@ -1330,6 +1436,9 @@ input[type=range]{width:100%;accent-color:var(--flash-yellow);margin:8px 0 0}
   },1000);
 
   (function(){var fb=document.getElementById('fb');if(!fb||!CONTACT_EMAIL)return;fb.href='feedback.html';fb.hidden=false;})();
+  function netBar(){var o=document.getElementById('offline');if(o)o.hidden=navigator.onLine!==false;}
+  window.addEventListener('online',netBar);window.addEventListener('offline',netBar);netBar();
+  window.addEventListener('beforeunload',function(e){if(S.busy||S.phase==='developing'||(S.find&&S.find.state==='scan')){e.preventDefault();e.returnValue='';}});
   if('serviceWorker' in navigator)window.addEventListener('load',function(){navigator.serviceWorker.register('sw.js').catch(function(){});});
 
   /* ---------- start up: restore a roll in progress, photos and design included ---------- */
