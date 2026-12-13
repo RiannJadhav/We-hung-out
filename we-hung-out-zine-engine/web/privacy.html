@@ -20,7 +20,7 @@ li{margin:.35em 0}
 <body>
 <p><span class="pill">WHO</span></p>
 <h1>Privacy</h1>
-<p><a href="./">Back to the app</a> &middot; Last updated: 3 December 2026</p>
+<p><a href="./">Back to the app</a> &middot; Last updated: 14 December 2026</p>
 
 <div class="box"><strong>The short version:</strong> your photos stay on your device. We don't have accounts, we don't upload your photos, and we don't run ads. We count visits anonymously, without cookies.</div>
 
@@ -29,6 +29,7 @@ li{margin:.35em 0}
 <li>When you add photos, your browser reads them, makes smaller copies, and keeps those copies in its own storage on your device so a refresh doesn't lose your work.</li>
 <li>The zine PDF is built in your browser. Nothing is sent to us to make it.</li>
 <li>To find your night, the app reads the date and time each photo was taken. It does not read your location. The smaller copies and the PDF don't carry the original photo's hidden metadata, such as location.</li>
+<li>To pick the best photos, the app checks each one on your device for near-duplicates, blur and brightness. These checks are simple measurements, not face recognition, and nothing is sent anywhere.</li>
 </ul>
 
 <h2>What we don't do</h2>
@@ -39,7 +40,8 @@ li{margin:.35em 0}
 </ul>
 
 <h2>What is stored on your device</h2>
-<p>Your roll details (name, times), your page choices, and your resized photos, in the browser's local storage and IndexedDB. You can also choose a different blue for the page, which is stored the same way.</p>
+<p>Your roll details (name, times), your page choices, your resized photos and their simple measurements (used to skip duplicates and blurry shots), in the browser's local storage and IndexedDB. You can also choose a different blue for the page, which is stored the same way.</p>
+<p><strong>My zines:</strong> every zine you finish is kept on your device so you can open it again. Each one holds its name, date, layout, a small cover picture and the photos it uses. They stay until you delete them, or until your browser clears the site's data. The app asks your browser to keep this storage, so it isn't cleared to free up space without asking.</p>
 
 <h2>Counting visits</h2>
 <p>To see how many people use the app, we use Vercel Web Analytics. It records anonymous page views: which page was opened, when, the website you came from, your rough location (country and city), and your device type, operating system and browser. It uses no cookies and doesn't identify you. Visitors are told apart by a temporary code that is thrown away after 24 hours. It never sees your photos or your zines.</p>
@@ -49,13 +51,16 @@ li{margin:.35em 0}
 
 <h2>Deleting your data</h2>
 <ul>
-<li>Tap the yellow WHO button in the app and confirm to clear your current roll, photos and picks.</li>
-<li>Or clear the site's data in your browser settings.</li>
+<li>To delete a finished zine and its photos, open <strong>My zines</strong> and tap Delete, then confirm.</li>
+<li>Tap the yellow WHO button in the app to clear the roll you're working on. Finished zines stay in My zines until you delete them there.</li>
+<li>Or clear the site's data in your browser settings. This removes everything, including My zines.</li>
 </ul>
 
 <h2>Saved zine files</h2>
 <p>If you choose "Save a copy", the app downloads one file containing your zine's layout and its photos. It is made on your device and goes only where you put it. Anyone you give that file to can see the photos inside it.</p>
 
+<h2>Pictures you share</h2>
+<p>"Share as images" makes pictures of your zine pages on your device. They go only where you choose to save or share them, and from then on they're handled under that app's rules.</p>
 <h2>The PDF you download</h2>
 <p>The PDF is yours. Its back page carries a small "made with We hung out" line. If you share it or send it to a print shop, that's your choice, and it's handled under their rules.</p>
 
