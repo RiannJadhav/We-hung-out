@@ -207,6 +207,16 @@ body.editing .top,body.editing .credit{display:none}
 .pop button{font:inherit;font-weight:800;font-size:14px;border:0;background:#ebe9e1;border-radius:999px;padding:9px 12px;color:var(--ink);cursor:pointer}
 .pop button.del{background:#ffd6d6}
 .pop[hidden],.toast[hidden]{display:none}
+.shelf{display:grid;grid-template-columns:repeat(2,1fr);gap:18px 14px;margin-top:16px}
+.zcard{display:flex;flex-direction:column;gap:3px;min-width:0}
+.zopen{border:0;padding:0;background:var(--print-white);border-radius:6px;box-shadow:0 5px 0 var(--ink);cursor:pointer;aspect-ratio:1/1.414;overflow:hidden}
+.zopen img{width:100%;height:100%;object-fit:cover;display:block}
+.zcard.cur .zopen{outline:3px solid var(--flash-yellow);outline-offset:3px}
+.zcard b{font-size:16px;margin-top:8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.zcard span{font-size:13px;opacity:.75}
+.zdel{align-self:flex-start;font:inherit;font-size:13px;font-weight:700;background:none;border:0;color:var(--print-white);opacity:.7;text-decoration:underline;padding:4px 0;cursor:pointer}
+.zdel.sure{color:var(--flash-yellow);opacity:1}
+#installcard .btn{margin-top:10px}
 </style>
 <script>window.va=window.va||function(){(window.vaq=window.vaq||[]).push(arguments);};</script>
 <script defer src="/_vercel/insights/script.js"></script>
@@ -229,7 +239,7 @@ body.editing .top,body.editing .credit{display:none}
   var STAGES=["Finding your photos...","Removing duplicates...","Finding the best moments...","Building your story...","Composing your zine..."];
   var FONTS=[['slab','Slab'],['bold','Bold'],['hand','Hand'],['serif','Serif'],['type','Type']];
   var COLORS={ink:'#1a1a1a',white:'#ffffff',yellow:'#ffd93b',blue:'#2b3bff',blush:'#ff8fb1'};
-  function fresh(paper){return {mode:'roll',phase:'home',name:'Tonight',start:0,end:0,photos:[],grace:0,sel:[],paper:paper||'A4',busy:0,err:null,stage:0,seen:{},rejected:[],editing:false,design:null,idx:0,esel:null,back:'ready',dlUrl:null,dlBusy:false};}
+  function fresh(paper){return {zid:null,mode:'roll',phase:'home',name:'Tonight',start:0,end:0,photos:[],grace:0,sel:[],paper:paper||'A4',busy:0,err:null,stage:0,seen:{},rejected:[],editing:false,design:null,idx:0,esel:null,back:'ready',dlUrl:null,dlBusy:false};}
   var S=fresh();
   var timer=null;
 
@@ -250,7 +260,8 @@ body.editing .top,body.editing .credit{display:none}
     if(ph==='developing')ph='pick';
     else if(ph==='custom'||ph==='fold'||ph==='share')ph=S.design?'ready':base;
     else if(ph==='setup'||ph==='home'||ph==='roll'||ph==='quick')ph=base;
-    try{localStorage.setItem('whoRoll3',JSON.stringify({mode:S.mode,phase:ph,name:S.name,start:S.start,end:S.end,grace:S.grace,sel:S.sel,paper:S.paper,design:S.design}));}catch(e){}
+    if(S.design&&S.zid)shelfSoon();
+    try{localStorage.setItem('whoRoll3',JSON.stringify({zid:S.zid||null,mode:S.mode,phase:ph,name:S.name,start:S.start,end:S.end,grace:S.grace,sel:S.sel,paper:S.paper,design:S.design}));}catch(e){}
   }
   function meta(){try{return JSON.parse(localStorage.getItem('whoRoll3')||'null');}catch(e){return null;}}
   function wipe(){try{localStorage.removeItem('whoRoll3');}catch(e){} idbClear();}
@@ -258,8 +269,12 @@ body.editing .top,body.editing .credit{display:none}
   function db(){
     if(dbp)return dbp;
     dbp=new Promise(function(res,rej){
-      try{var r=indexedDB.open('whoRoll2',1);
-        r.onupgradeneeded=function(){r.result.createObjectStore('photos',{keyPath:'id'});};
+      try{var r=indexedDB.open('whoRoll2',2);
+        r.onupgradeneeded=function(){
+          var d=r.result;
+          if(!d.objectStoreNames.contains('photos'))d.createObjectStore('photos',{keyPath:'id'});
+          if(!d.objectStoreNames.contains('shelf'))d.createObjectStore('shelf',{keyPath:'id'});
+        };
         r.onsuccess=function(){res(r.result);};r.onerror=function(){rej(r.error);};
       }catch(e){rej(e);}
     });
@@ -395,15 +410,107 @@ body.editing .top,body.editing .credit{display:none}
   function hamming(a,b){if(!a||!b||a.length!==b.length)return 64;var d=0;for(var i=0;i<a.length;i++)if(a[i]!==b[i])d++;return d;}
 
   /* ---------- screens ---------- */
+  /* ---------- My zines: every finished zine is kept on this device ---------- */
+  function newZid(){return 'z'+Date.now().toString(36)+Math.random().toString(36).slice(2,6);}
+  function shelfTx(mode,fn){return db().then(function(d){return new Promise(function(res,rej){var t=d.transaction('shelf',mode),st=t.objectStore('shelf'),out=fn(st);t.oncomplete=function(){res(out&&out.result!==undefined?out.result:true);};t.onerror=function(){rej(t.error);};t.onabort=function(){rej(t.error);};});});}
+  function shelfAll(){return shelfTx('readonly',function(st){return st.getAll();}).then(function(r){return (r||[]).sort(function(a,b){return b.savedAt-a.savedAt;});}).catch(function(){return [];});}
+  function shelfGet(id){return shelfTx('readonly',function(st){return st.get(id);}).catch(function(){return null;});}
+  function shelfDel(id){return shelfTx('readwrite',function(st){st.delete(id);}).catch(function(){});}
+  var shelfT=null,persistAsked=false;
+  function shelfSoon(){clearTimeout(shelfT);shelfT=setTimeout(shelfNow,1200);}
+  function shelfNow(){
+    clearTimeout(shelfT);shelfT=null;
+    if(!S.design||!S.zid||!window.ZineEngine)return Promise.resolve(false);
+    if(!persistAsked){persistAsked=true;try{if(navigator.storage&&navigator.storage.persist)navigator.storage.persist();}catch(e){}}
+    var want={};S.sel.forEach(function(id){want[id]=1;});usedPids().forEach(function(id){want[id]=1;});
+    var photos=S.photos.filter(function(p){return want[p.id];}).map(function(p){return {id:p.id,takenAt:p.takenAt,late:!!p.late,blob:p.blob};});
+    var cv=document.createElement('canvas'),rec={id:S.zid,name:S.name,mode:S.mode,start:S.start,end:S.end,paper:S.paper,sel:S.sel.slice(),design:JSON.parse(JSON.stringify(S.design)),photos:photos,savedAt:Date.now()};
+    return prepareAssets().then(function(){
+      paintPage(cv,0,320,{});
+      return new Promise(function(res){cv.toBlob(res,'image/jpeg',0.82);});
+    }).then(function(cover){
+      rec.cover=cover;
+      return shelfTx('readwrite',function(st){st.put(rec);});
+    }).then(function(){return true;}).catch(function(e){console.warn('shelf',e);return false;});
+  }
+  function zineDate(z){var t=z.start||((z.photos[0]||{}).takenAt)||z.savedAt;return new Date(t).toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'});}
+  function shelfScreen(){
+    app.innerHTML='<div class="brand">your shelf</div><h2 class="mid">My zines</h2><p>Every zine you finish is kept here, on this phone.</p><div id="shelfbody"><p class="tiny">Loading...</p></div>'+navBar('Back',null,false);
+    document.getElementById('nb').onclick=function(){S.phase=S.shelfBack||'home';render();};
+    shelfAll().then(function(list){
+      var b=document.getElementById('shelfbody');if(!b||S.phase!=='shelf')return;
+      if(!list.length){b.innerHTML='<p class="warn">No zines yet. Make one and it shows up here.</p>';return;}
+      var busyNow=!S.zid&&S.photos.length;
+      b.innerHTML=(busyNow?'<p class="warn">Opening a zine here clears the photos you\u2019re working with right now.</p>':'')+'<div class="shelf">'+list.map(function(z){
+        var u=z.cover?URL.createObjectURL(z.cover):'';
+        return '<div class="zcard'+(z.id===S.zid?' cur':'')+'"><button class="zopen" data-z="'+z.id+'" aria-label="Open '+esc(z.name)+'">'+(u?'<img alt="" src="'+u+'">':'')+'</button>'+
+          '<b>'+esc(z.name)+'</b><span>'+zineDate(z)+(z.id===S.zid?' \u00b7 open now':'')+'</span><button class="zdel" data-zd="'+z.id+'">Delete</button></div>';
+      }).join('')+'</div><p class="tiny" style="margin-top:14px">Zines live in this browser only. To keep one safe for good, open it and use \u201cSave a copy\u201d.</p>';
+      Array.prototype.forEach.call(b.querySelectorAll('[data-z]'),function(x){x.onclick=function(){openShelf(x.getAttribute('data-z'));};});
+      Array.prototype.forEach.call(b.querySelectorAll('[data-zd]'),function(x){x.onclick=function(){
+        if(!x.classList.contains('sure')){x.classList.add('sure');x.textContent='Tap to delete';setTimeout(function(){if(x.isConnected){x.classList.remove('sure');x.textContent='Delete';}},3000);return;}
+        var id=x.getAttribute('data-zd');
+        shelfDel(id).then(function(){if(id===S.zid)S.zid=null;save();shelfScreen();});
+      };});
+    });
+  }
+  function openShelf(id){
+    if(id===S.zid&&S.design){S.phase='ready';render();return;}
+    app.innerHTML='<div class="brand">my zines</div><h2 class="mid">Opening your zine...</h2>';
+    var done=S.zid&&S.design?shelfNow():Promise.resolve();
+    done.then(function(){return shelfGet(id);}).then(function(z){
+      if(!z)throw new Error('Could not find that zine. It may have been cleared by your browser.');
+      return idbClear().then(function(){return Promise.all(z.photos.map(idbPut));}).then(function(){
+        var paper=z.paper||S.paper;clearInterval(timer);
+        S=fresh(paper);S.zid=z.id;S.mode=z.mode==='roll'?'roll':'quick';S.name=z.name;S.start=z.start||0;S.end=z.end||0;
+        if(S.mode==='roll'&&!(S.start&&S.end))S.mode='quick';
+        S.photos=z.photos.map(function(r){return {id:r.id,url:URL.createObjectURL(r.blob),blob:r.blob,takenAt:r.takenAt,late:r.late,st:null};}).sort(function(a,b){return a.takenAt-b.takenAt;});
+        S.sel=(z.sel||[]).filter(function(x){return byId(x);});S.design=z.design;
+        if(!validDesign())throw new Error('That zine couldn\u2019t be opened.');
+        return Promise.all([loadEngine(),prepareAssets()]);
+      }).then(function(){S.phase='ready';save();render();});
+    }).catch(function(e){S.phase='shelf';render();var b=document.getElementById('shelfbody');setTimeout(function(){var bb=document.getElementById('shelfbody');if(bb)bb.insertAdjacentHTML('afterbegin','<p class="err">'+esc(e&&e.message?e.message:'Couldn\u2019t open that zine.')+'</p>');},50);});
+  }
+  // A small "My zines" link wherever it helps; it only appears once there is something on the shelf.
+  function shelfLink(id,back){
+    shelfAll().then(function(list){
+      var el=document.getElementById(id);if(!el||!list.length)return;
+      el.innerHTML='<button class="link" id="'+id+'b">My zines ('+list.length+')</button>';
+      document.getElementById(id+'b').onclick=function(){S.shelfBack=back;S.phase='shelf';render();};
+    });
+  }
+
+  /* ---------- add to home screen: Android/desktop get the real prompt, iPhone gets the two taps ---------- */
+  var installEvt=null;
+  window.addEventListener('beforeinstallprompt',function(e){e.preventDefault();installEvt=e;var c=document.getElementById('installcard');if(c&&S.phase==='ready')ready();});
+  function standalone(){try{return window.matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;}catch(e){return false;}}
+  function isIOS(){return /iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);}
+  function installCard(){
+    if(standalone())return '';
+    try{if(localStorage.getItem('whoInstallNo'))return '';}catch(e){}
+    var how;
+    if(installEvt)how='<button class="btn" id="instgo" style="padding:12px 20px;font-size:16px">Add to home screen</button>';
+    else if(isIOS())how='<p style="margin:6px 0 0">In Safari, tap <b>Share</b> <span aria-hidden="true">\u2191</span>, then <b>Add to Home Screen</b>.</p>';
+    else return '';
+    return '<div class="warn" id="installcard"><b>Keep it on your home screen.</b> It opens like an app, works offline, and your zines are less likely to be cleared.'+how+
+      '<div><button class="link" id="instno" style="padding-left:0">Not now</button></div></div>';
+  }
+  function bindInstall(){
+    var g=document.getElementById('instgo'),n=document.getElementById('instno');
+    if(g)g.onclick=function(){var e=installEvt;installEvt=null;if(!e)return;e.prompt();(e.userChoice||Promise.resolve()).then(function(){keepScroll(ready);});};
+    if(n)n.onclick=function(){try{localStorage.setItem('whoInstallNo','1');}catch(e){}var c=document.getElementById('installcard');if(c)c.remove();};
+  }
+
   function home(){
     app.innerHTML='<div class="brand">we hung out</div><h1 class="big">Turn your night into a zine.</h1>'+
     '<p>Start a roll. Take photos like normal. When it ends, we develop your night into something you can hold.</p>'+
     '<div class="spacer"></div><button class="btn shutter" id="go" style="width:min(58vw,230px);font-size:25px">START A ROLL</button>'+
     '<div style="height:22px"></div><button class="btn alt" id="quick" style="align-self:center">Make a zine now</button>'+
-    '<p class="tiny" style="text-align:center;max-width:none">Any photos, any time. No roll needed.</p><div class="spacer"></div>'+
+    '<p class="tiny" style="text-align:center;max-width:none">Any photos, any time. No roll needed.</p><div id="homeshelf" style="text-align:center"></div><div class="spacer"></div>'+
     (/FBAN|FBAV|Instagram|Line\/|WhatsApp|MicroMessenger|Snapchat|; wv\)/i.test(navigator.userAgent)?'<p class="warn">Opened from another app? Downloads may not work here. Tap the \u2026 or share menu and choose <b>Open in browser</b>.</p>':'');
-    document.getElementById('go').onclick=function(){S.mode='roll';S.editing=false;S.phase='grab';render();};
-    document.getElementById('quick').onclick=function(){S.mode='quick';S.name='My zine';S.photos=[];S.seen={};S.sel=[];S.design=null;S.err=null;S.rejected=[];S.start=0;S.end=0;idbClear();S.phase='quick';save();render();};
+    document.getElementById('go').onclick=function(){S.zid=null;S.design=null;S.mode='roll';S.editing=false;S.phase='grab';render();};
+    shelfLink('homeshelf','home');
+    document.getElementById('quick').onclick=function(){S.zid=null;S.mode='quick';S.name='My zine';S.photos=[];S.seen={};S.sel=[];S.design=null;S.err=null;S.rejected=[];S.start=0;S.end=0;idbClear();S.phase='quick';save();render();};
   }
 
   function grab(){
@@ -526,7 +633,7 @@ body.editing .top,body.editing .credit{display:none}
       return Promise.all(d.photos.map(function(p){return fetch(p.data).then(function(r){return r.blob();}).then(function(b){return {id:String(p.id),blob:b,takenAt:+p.takenAt||Date.now(),late:!!p.late};});})).then(function(recs){
         return idbClear().then(function(){return Promise.all(recs.map(idbPut));}).then(function(){
           S=fresh(d.paper||S.paper);
-          S.mode=d.mode==='roll'?'roll':'quick';S.name=String(d.name||'My zine').slice(0,28);S.start=+d.start||0;S.end=+d.end||0;S.paper=d.paper||'A4';
+          S.mode=d.mode==='roll'?'roll':'quick';S.zid=null;S.name=String(d.name||'My zine').slice(0,28);S.start=+d.start||0;S.end=+d.end||0;S.paper=d.paper||'A4';
           S.photos=recs.map(function(r){return {id:r.id,url:URL.createObjectURL(r.blob),blob:r.blob,takenAt:r.takenAt,late:r.late,st:r.st||null};});
           S.photos.sort(function(a,b){return a.takenAt-b.takenAt;});
           S.sel=(d.sel||[]).filter(function(id){return byId(id);});
@@ -780,7 +887,7 @@ body.editing .top,body.editing .credit{display:none}
   }
   function autoDevelop(items){
     clearInterval(timer);
-    S.autoInfo=null;S.unsaved=false;S.idx=0;S.stage=0;S.phase='developing';
+    S.autoInfo=null;S.unsaved=false;S.zid=null;S.idx=0;S.stage=0;S.phase='developing';
     S.busy=items.length;S.prep={done:0,total:items.length};render();
     var t0=Date.now();
     idbClear().then(function(){return ingest(items);}).then(function(failed){
@@ -1115,6 +1222,8 @@ body.editing .top,body.editing .credit{display:none}
     return bits.length?', skipping '+bits.join(' and '):'';
   }
   function ready(){
+    if(!S.zid){S.zid=newZid();save();}
+    shelfSoon();
     var cells='';for(var i=0;i<8;i++)cells+='<button class="pvc" data-go="'+i+'" aria-label="Edit page '+(i+1)+'"><canvas data-i="'+i+'" data-w="240"></canvas><span>'+(i+1)+'</span></button>';
     app.innerHTML='<div class="brand">'+esc(S.name)+'</div><h1 class="mid" style="font-weight:800;letter-spacing:-.035em;line-height:.92;margin:0">Your zine is ready.</h1>'+
       (S.autoInfo?'<p>We picked '+S.autoInfo.picked+' of your '+S.autoInfo.total+' photos'+autoWhy(S.autoInfo)+'. Download it as it is, or tap a page to adjust it.</p><div><button class="link" id="repick" style="padding-left:0">Change the picks</button></div>':
@@ -1128,7 +1237,8 @@ body.editing .top,body.editing .credit{display:none}
       '<div style="height:12px"></div><button class="btn alt" id="cu" style="width:100%">Customize</button>'+
       '<div style="height:12px"></div><button class="btn alt" id="share" style="width:100%">Share as images</button>'+
       '<p class="msg" id="dlmsg"></p>'+
-      '<div style="text-align:center"><button class="link" id="fold">How to fold it</button><br><button class="link" id="savefile">Save a copy to keep editing later</button></div>'+
+      '<div style="text-align:center"><button class="link" id="fold">How to fold it</button><br><button class="link" id="savefile">Save a copy to keep editing later</button><div id="readyshelf"></div></div>'+
+      installCard()+
       '<p class="tiny" style="text-align:center">Print single-sided on one sheet, landscape, at 100% size (no "fit to page"). A3 is best printed at a print shop.</p>'+
       navBar('Back',null,false);
     document.getElementById('nb').onclick=function(){S.phase='pick';render();};
@@ -1140,6 +1250,8 @@ body.editing .top,body.editing .credit{display:none}
     document.getElementById('share').onclick=function(){S.phase='share';render();};
     document.getElementById('fold').onclick=function(){S.back='ready';S.phase='fold';render();};
     document.getElementById('savefile').onclick=function(){saveFile('dlmsg');};
+    bindInstall();
+    (shelfT?shelfNow():Promise.resolve()).then(function(){if(S.phase==='ready')shelfLink('readyshelf','ready');});
     repaintAll();
   }
 
@@ -1623,14 +1735,16 @@ body.editing .top,body.editing .credit{display:none}
     else if(p==='pick')pick();else if(p==='developing')developing();
     else if(p==='ready'){if(S.design&&!validDesign())S.design=null;if(!S.design||!window.ZineEngine){S.phase=S.photos.length?'pick':(S.mode==='quick'?'quick':'roll');return render();}ready();}
     else if(p==='custom'){if(!S.design||!window.ZineEngine){S.phase='ready';return render();}hist=[];S.esel=null;custom();}
+    else if(p==='shelf')shelfScreen();
     else if(p==='share'){if(!S.design||!window.ZineEngine){S.phase='ready';return render();}shareScreen();}
     else foldScreen();
     window.scrollTo(0,0);
   }
   document.getElementById('logo').onclick=function(){
-    var work=S.photos.length>0||(S.mode==='roll'&&S.start&&S.phase!=='home');
+    var shelved=!!(S.zid&&S.design);
+    var work=!shelved&&(S.photos.length>0||(S.mode==='roll'&&S.start&&S.phase!=='home'));
     if(work&&!confirm('Start over? This clears your roll, photos and picks.'))return;
-    clearInterval(timer);wipe();S=fresh(S.paper);render();
+    (shelved?shelfNow():Promise.resolve()).then(function(){clearInterval(timer);wipe();S=fresh(S.paper);render();});
   };
   setInterval(function(){
     if(S.phase!=='roll')return;
@@ -1644,6 +1758,7 @@ body.editing .top,body.editing .credit{display:none}
   (function(){var fb=document.getElementById('fb');if(!fb||!CONTACT_EMAIL)return;fb.href='feedback.html';fb.hidden=false;})();
   function netBar(){var o=document.getElementById('offline');if(o)o.hidden=navigator.onLine!==false;}
   window.addEventListener('online',netBar);window.addEventListener('offline',netBar);netBar();
+  document.addEventListener('visibilitychange',function(){if(document.visibilityState==='hidden'&&shelfT)shelfNow();});
   window.addEventListener('beforeunload',function(e){if(S.busy||S.phase==='developing'||(S.find&&S.find.state==='scan')){e.preventDefault();e.returnValue='';}});
   if('serviceWorker' in navigator)window.addEventListener('load',function(){navigator.serviceWorker.register('sw.js').catch(function(){});});
 
@@ -1652,7 +1767,7 @@ body.editing .top,body.editing .credit{display:none}
   if(m&&((m.start&&m.end)||m.mode==='quick')&&(m.phase==='roll'||m.phase==='quick'||m.phase==='pick'||m.phase==='ready')){
     idbAll().then(function(recs){
       recs.sort(function(a,b){return a.takenAt-b.takenAt;});
-      S.mode=m.mode||'roll';S.name=m.name;S.start=m.start||0;S.end=m.end||0;S.grace=m.grace||0;S.paper=m.paper||'A4';S.design=m.design||null;
+      S.zid=m.zid||null;S.mode=m.mode||'roll';S.name=m.name;S.start=m.start||0;S.end=m.end||0;S.grace=m.grace||0;S.paper=m.paper||'A4';S.design=m.design||null;
       S.photos=recs.map(function(r){return {id:r.id,url:URL.createObjectURL(r.blob),blob:r.blob,takenAt:r.takenAt,late:r.late,st:r.st||null};});
       S.sel=(m.sel||[]).filter(function(id){return byId(id);});
       var base=S.mode==='quick'?'quick':'roll';
