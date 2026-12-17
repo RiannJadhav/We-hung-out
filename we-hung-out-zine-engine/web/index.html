@@ -619,8 +619,17 @@ body.editing .top,body.editing .credit{display:none}
     Promise.all(list.map(function(p){return blobToData(p.blob);})).then(function(datas){
       var out={app:'wehungout',kind:'zine',v:1,savedAt:new Date().toISOString(),mode:S.mode,name:S.name,start:S.start,end:S.end,paper:S.paper,sel:S.sel,design:S.design,
         photos:list.map(function(p,i){return {id:p.id,takenAt:p.takenAt,late:!!p.late,data:datas[i]};})};
-      var url=URL.createObjectURL(new Blob([JSON.stringify(out)],{type:'application/octet-stream'}));
-      var a=document.createElement('a');a.href=url;a.download='we-hung-out-'+slug()+'-saved.json';document.body.appendChild(a);a.click();a.remove();
+      var fn='we-hung-out-'+slug()+'-saved.json',json=JSON.stringify(out);
+      var f=new File([json],fn,{type:'application/json'});
+      if((isIOS()||standalone())&&canShareFiles([f])&&msg){
+        var go=function(){navigator.share({files:[f]}).then(function(){msg.textContent='Saved. Keep that file somewhere safe, and open it here any time to keep editing.';}).catch(function(e){
+          if(e&&e.name==='AbortError'){msg.textContent='';return;}
+          msg.innerHTML='Your file is ready. <button class="btn" id="savego" style="display:block;margin:10px auto 0;padding:12px 22px;font-size:17px">Save file</button>';
+          document.getElementById('savego').onclick=go;});};
+        msg.textContent='Choose \u201cSave to Files\u201d.';go();return;
+      }
+      var url=URL.createObjectURL(new Blob([json],{type:'application/octet-stream'}));
+      var a=document.createElement('a');a.href=url;a.download=fn;document.body.appendChild(a);a.click();a.remove();
       setTimeout(function(){URL.revokeObjectURL(url);},60000);
       if(msg)msg.textContent='Saved. Keep that file somewhere safe, and open it here any time to keep editing.';
     }).catch(function(e){if(msg)msg.textContent='Couldn’t save the file: '+(e&&e.message?e.message:e);});
@@ -1119,17 +1128,45 @@ body.editing .top,body.editing .credit{display:none}
       return ZineEngine.buildZine({photos:photos,design:d,paperSize:S.paper,fontBytes:fontBytes});
     }).then(function(res){return res.printBytes;});
   }
+  // The PDF is made ahead of time on the zine screen, so a tap can hand it over straight away.
+  var pdfCache=null;
+  function pdfKey(){return JSON.stringify([S.design,S.paper,S.name]);}
+  function ensurePdf(){
+    var key=pdfKey();
+    if(pdfCache&&pdfCache.key===key)return Promise.resolve(pdfCache);
+    return makePdf().then(function(bytes){
+      if(pdfKey()!==key)return ensurePdf();
+      if(pdfCache)URL.revokeObjectURL(pdfCache.url);
+      pdfCache={key:key,file:new File([bytes],fname(),{type:'application/pdf'}),url:URL.createObjectURL(new Blob([bytes],{type:'application/octet-stream'}))};
+      return pdfCache;
+    });
+  }
+  function warmPdf(){setTimeout(function(){if(S.design&&(S.phase==='ready'||S.phase==='custom'))ensurePdf().catch(function(){});},700);}
+  // iPhones (and apps opened from the home screen) ignore normal downloads, so they get the share sheet: Save to Files, Print, AirDrop.
+  function useShareSheet(){return (isIOS()||standalone())&&canShareFiles([new File([new Uint8Array(1)],'x.pdf',{type:'application/pdf'})]);}
+  function sharePdf(c,msg){
+    return navigator.share({files:[c.file],title:S.name}).then(function(){
+      msg.textContent='Done. If you picked \u201cSave to Files\u201d, it\u2019s in the Files app.';
+    }).catch(function(e){
+      if(e&&e.name==='AbortError'){msg.textContent='';return;}
+      // The tap "expired" while the PDF was being made: ask for one more tap.
+      msg.innerHTML='Your PDF is ready. <button class="btn" id="pdfgo" style="display:block;margin:10px auto 0;padding:12px 22px;font-size:17px">Save PDF</button>';
+      var g=document.getElementById('pdfgo');if(g)g.onclick=function(){sharePdf(c,msg);};
+    });
+  }
   function download(){
     var msg=document.getElementById('dlmsg');
     if(S.dlBusy)return;
-    S.dlBusy=true;msg.textContent='Making your PDF...';
-    makePdf().then(function(bytes){
-      if(S.dlUrl)URL.revokeObjectURL(S.dlUrl);
-      S.dlUrl=URL.createObjectURL(new Blob([bytes],{type:'application/octet-stream'}));
-      var a=document.createElement('a');a.href=S.dlUrl;a.download=fname();a.rel='noopener';document.body.appendChild(a);a.click();a.remove();
+    function deliver(c){
+      if(useShareSheet()){msg.textContent='Choose \u201cSave to Files\u201d or \u201cPrint\u201d.';return sharePdf(c,msg);}
+      var a=document.createElement('a');a.href=c.url;a.download=fname();a.rel='noopener';document.body.appendChild(a);a.click();a.remove();
       var inApp=/FBAN|FBAV|Instagram|Line\/|WhatsApp|MicroMessenger|; wv\)/i.test(navigator.userAgent);
-      msg.innerHTML=(inApp?'Downloads often fail inside chat apps. Open this page in Chrome or Safari. ':'Download started. ')+'Didn\u2019t start? <a href="'+S.dlUrl+'" download="'+esc(fname())+'">Tap here to save</a>.';
-    }).catch(function(e){console.error(e);msg.textContent='Couldn\u2019t make the PDF. '+friendly(e);})
+      msg.innerHTML=(inApp?'Downloads often fail inside chat apps. Open this page in Chrome or Safari. ':'Download started. ')+'Didn\u2019t start? <a href="'+c.url+'" download="'+esc(fname())+'">Tap here to save</a>.';
+    }
+    var ready_=pdfCache&&pdfCache.key===pdfKey()?pdfCache:null;
+    if(ready_){deliver(ready_);return;}
+    S.dlBusy=true;msg.textContent='Making your PDF...';
+    ensurePdf().then(deliver).catch(function(e){console.error(e);msg.textContent='Couldn\u2019t make the PDF. '+friendly(e);})
       .then(function(){S.dlBusy=false;});
   }
 
@@ -1251,7 +1288,7 @@ body.editing .top,body.editing .credit{display:none}
     document.getElementById('share').onclick=function(){S.phase='share';render();};
     document.getElementById('fold').onclick=function(){S.back='ready';S.phase='fold';render();};
     document.getElementById('savefile').onclick=function(){saveFile('dlmsg');};
-    bindInstall();
+    bindInstall();warmPdf();
     (shelfT?shelfNow():Promise.resolve()).then(function(){if(S.phase==='ready')shelfLink('readyshelf','ready');});
     repaintAll();
   }
@@ -1302,7 +1339,7 @@ body.editing .top,body.editing .credit{display:none}
       '<div class="toast" id="toast" hidden></div><div class="pop" id="pop" hidden></div></div>';
     document.getElementById('edback').onclick=function(){save();S.phase='ready';render();};
     document.getElementById('edundo').onclick=function(){undo();};
-    document.getElementById('eddl').onclick=download;
+    document.getElementById('eddl').onclick=download;warmPdf();
     renderCtl();fitStage();bindCanvas();bindThumbs();repaintAll();
   }
   function fitStage(){
