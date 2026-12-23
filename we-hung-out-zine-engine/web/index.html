@@ -220,7 +220,7 @@ body.editing .top,body.editing .credit{display:none}
 .home-h{font-size:clamp(46px,13.5vw,66px)}
 .zq{font-size:clamp(28px,8.2vw,38px);margin-top:30px}
 .zq span{color:var(--flash-yellow)}
-.zvid{margin:16px auto 0;width:min(84vw,380px);aspect-ratio:4/5;background:#f2f0ec;border-radius:18px;overflow:hidden;box-shadow:0 8px 0 var(--ink);transform:rotate(-1.5deg)}
+.zvid{margin:16px auto 0;width:min(84vw,380px);aspect-ratio:4/5;background:#eae9e7;border-radius:18px;overflow:hidden;box-shadow:0 8px 0 var(--ink);transform:rotate(-1.5deg)}
 .zvid video{width:100%;height:100%;object-fit:cover;display:block}
 .zline{margin:26px 0 0;text-align:center;font-weight:800;font-size:clamp(22px,6.6vw,30px);letter-spacing:-.035em;max-width:none}
 .zhi{text-align:center;margin:10px 0 30px;max-width:none}
@@ -228,9 +228,9 @@ body.editing .top,body.editing .credit{display:none}
 #go{width:min(58vw,230px);font-size:24px}
 .homelinks{display:flex;flex-direction:column;align-items:center;gap:0;margin-top:30px}
 .homelinks .link{font-size:15px;opacity:.7}
-.stickygo{position:fixed;left:0;right:0;bottom:0;padding:22px 16px calc(14px + env(safe-area-inset-bottom,0px));background:linear-gradient(rgba(43,59,255,0),var(--flash-blue) 45%);z-index:30;display:flex;justify-content:center}
-.stickygo[hidden]{display:none}
-.stickygo .btn{width:min(100%,440px);background:var(--flash-yellow);color:var(--ink);font-size:20px;padding:18px;box-shadow:0 6px 0 var(--ink)}
+.morph{position:fixed;left:0;top:0;z-index:30;padding:0;display:flex;align-items:center;justify-content:center;background:var(--flash-yellow);color:var(--ink);
+  font-weight:800;letter-spacing:-.02em;white-space:nowrap;transform-origin:50% 50%;will-change:transform,width,height,border-radius;visibility:hidden}
+.morph:active{filter:brightness(.97)}
 </style>
 <script>window.va=window.va||function(){(window.vaq=window.vaq||[]).push(arguments);};</script>
 <script defer src="/_vercel/insights/script.js"></script>
@@ -527,18 +527,42 @@ body.editing .top,body.editing .credit{display:none}
     '<p class="tiny" style="text-align:center;max-width:none;margin-top:18px">Pick photos from a night out. We make the zine.<br>Tip: drag across photos to select lots at once.</p>'+
     (inApp?'<p class="warn">Opened from another app? Downloads may not work here. Tap the \u2026 or share menu and choose <b>Open in browser</b>.</p>':'')+
     '<div class="homelinks"><button class="link" id="live">Going out later? Start a live roll</button><button class="link" id="quick">Choose photos one by one</button><span id="homeshelf"></span></div>'+
-    '<div class="stickygo" id="stickygo"><button class="btn" id="go2">MAKE MY ZINE</button></div>';
+    '<button class="btn morph" id="go2">MAKE MY ZINE</button>';
     var hf=document.getElementById('hfile');
     // One tap opens the photos. It has to happen inside the tap, or phones block it.
     function pick(){S.zid=null;S.design=null;S.mode='roll';S.editing=false;S.err=null;hf.click();}
     document.getElementById('go').onclick=pick;document.getElementById('go2').onclick=pick;
     hf.onchange=function(){var arr=Array.prototype.slice.call(hf.files);hf.value='';if(!arr.length)return;S.findBack='home';findScan(arr);};
-    // The floating button shows only until the big yellow one comes into view.
-    var sg=document.getElementById('stickygo'),go=document.getElementById('go');
-    function upd(){var r=go.getBoundingClientRect();sg.hidden=!(r.top>window.innerHeight-40);}
-    upd();
-    if('IntersectionObserver' in window){new IntersectionObserver(upd,{threshold:[0,0.25,0.5,1]}).observe(go);}
-    window.addEventListener('scroll',function onS(){if(!document.getElementById('stickygo')){window.removeEventListener('scroll',onS);return;}upd();},{passive:true});
+    // The floating bar at the bottom of the screen turns into the round button as you scroll down to it,
+    // and back into a bar as you scroll up. One button the whole time, it just changes shape.
+    var mo=document.getElementById('go2'),go=document.getElementById('go');
+    var still=window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    var lerp=function(a,b,x){return a+(b-a)*x;},ease=function(x){return x<.5?4*x*x*x:1-Math.pow(-2*x+2,3)/2;};
+    function morph(){
+      if(!document.body.contains(mo))return false;
+      var vw=document.documentElement.clientWidth,vh=window.innerHeight;
+      var sa=safeBottom();
+      var pw=Math.min(vw-32,440),ph=62,px=(vw-pw)/2,py=vh-ph-18-sa;           // the bar
+      var gr=go.getBoundingClientRect(),cw=go.offsetWidth,ch=go.offsetHeight;   // the circle (untilted size)
+      var cx=gr.left+gr.width/2-cw/2,cy=gr.top+gr.height/2-ch/2;
+      // 0 = bar, 1 = circle: the change happens while the circle rises the last stretch to where the bar sits
+      var p=Math.max(0,Math.min(1,(py+ph/2-(cy+ch/2))/(ch*0.95)));
+      if(still)p=cy<py?1:0;
+      var e=ease(p);
+      if(p>=1){mo.style.visibility='hidden';go.style.visibility='visible';return true;}
+      go.style.visibility='hidden';mo.style.visibility='visible';
+      var w=lerp(pw,cw,e),h=lerp(ph,ch,e),x=lerp(px,cx,e),y=lerp(py,cy,e);
+      mo.style.width=w+'px';mo.style.height=h+'px';
+      mo.style.transform='translate('+x+'px,'+y+'px) rotate('+lerp(0,-6,e)+'deg)';
+      mo.style.borderRadius=lerp(20,Math.max(w,h)/2,e)+'px';
+      mo.style.fontSize=lerp(20,24,e)+'px';
+      mo.style.boxShadow='0 '+lerp(6,8,e)+'px 0 var(--ink)';
+      return true;
+    }
+    function safeBottom(){if(safeBottom.v==null){var d=document.createElement('div');d.style.cssText='position:fixed;padding-bottom:env(safe-area-inset-bottom,0px)';document.body.appendChild(d);safeBottom.v=parseFloat(getComputedStyle(d).paddingBottom)||0;d.remove();}return safeBottom.v;}
+    var raf=0;function onS(){if(raf)return;raf=requestAnimationFrame(function(){raf=0;if(!morph()){window.removeEventListener('scroll',onS);window.removeEventListener('resize',onS);}});}
+    window.addEventListener('scroll',onS,{passive:true});window.addEventListener('resize',onS);
+    morph();setTimeout(morph,300);
     var v=document.getElementById('zv');if(v){var pr=v.play&&v.play();if(pr&&pr.catch)pr.catch(function(){});}
     document.getElementById('live').onclick=function(){S.zid=null;S.design=null;S.mode='roll';S.editing=false;S.err=null;S.phase='setup';render();};
     shelfLink('homeshelf','home');
