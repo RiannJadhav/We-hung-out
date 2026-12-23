@@ -217,6 +217,20 @@ body.editing .top,body.editing .credit{display:none}
 .zdel{align-self:flex-start;display:inline-flex;align-items:center;gap:6px;margin-top:6px;font:inherit;font-size:14px;font-weight:800;background:#e5383b;color:#fff;border:0;border-radius:999px;min-width:40px;height:36px;padding:0 11px;justify-content:center;box-shadow:0 3px 0 var(--ink);cursor:pointer}
 .zdel.sure{padding:0 14px}
 #installcard .btn{margin-top:10px}
+.home-h{font-size:clamp(46px,13.5vw,66px)}
+.zq{font-size:clamp(28px,8.2vw,38px);margin-top:30px}
+.zq span{color:var(--flash-yellow)}
+.zvid{margin:16px auto 0;width:min(84vw,380px);aspect-ratio:4/5;background:#f2f0ec;border-radius:18px;overflow:hidden;box-shadow:0 8px 0 var(--ink);transform:rotate(-1.5deg)}
+.zvid video{width:100%;height:100%;object-fit:cover;display:block}
+.zline{margin:26px 0 0;text-align:center;font-weight:800;font-size:clamp(22px,6.6vw,30px);letter-spacing:-.035em;max-width:none}
+.zhi{text-align:center;margin:10px 0 30px;max-width:none}
+.zhi span{display:inline-block;background:var(--flash-yellow);color:var(--ink);font-weight:800;font-size:clamp(20px,5.9vw,27px);letter-spacing:-.03em;padding:4px 12px 7px;transform:rotate(-2deg);box-shadow:0 4px 0 var(--ink)}
+#go{width:min(58vw,230px);font-size:24px}
+.homelinks{display:flex;flex-direction:column;align-items:center;gap:0;margin-top:30px}
+.homelinks .link{font-size:15px;opacity:.7}
+.stickygo{position:fixed;left:0;right:0;bottom:0;padding:22px 16px calc(14px + env(safe-area-inset-bottom,0px));background:linear-gradient(rgba(43,59,255,0),var(--flash-blue) 45%);z-index:30;display:flex;justify-content:center}
+.stickygo[hidden]{display:none}
+.stickygo .btn{width:min(100%,440px);background:var(--flash-yellow);color:var(--ink);font-size:20px;padding:18px;box-shadow:0 6px 0 var(--ink)}
 </style>
 <script>window.va=window.va||function(){(window.vaq=window.vaq||[]).push(arguments);};</script>
 <script defer src="/_vercel/insights/script.js"></script>
@@ -503,13 +517,30 @@ body.editing .top,body.editing .credit{display:none}
   }
 
   function home(){
-    app.innerHTML='<div class="brand">we hung out</div><h1 class="big">Turn your night into a zine.</h1>'+
-    '<p>Start a roll. Take photos like normal. When it ends, we develop your night into something you can hold.</p>'+
-    '<div class="spacer"></div><button class="btn shutter" id="go" style="width:min(58vw,230px);font-size:25px">START A ROLL</button>'+
-    '<div style="height:22px"></div><button class="btn alt" id="quick" style="align-self:center">Make a zine now</button>'+
-    '<p class="tiny" style="text-align:center;max-width:none">Any photos, any time. No roll needed.</p><div id="homeshelf" style="text-align:center"></div><div class="spacer"></div>'+
-    (/FBAN|FBAV|Instagram|Line\/|WhatsApp|MicroMessenger|Snapchat|; wv\)/i.test(navigator.userAgent)?'<p class="warn">Opened from another app? Downloads may not work here. Tap the \u2026 or share menu and choose <b>Open in browser</b>.</p>':'');
-    document.getElementById('go').onclick=function(){S.zid=null;S.design=null;S.mode='roll';S.editing=false;S.phase='grab';render();};
+    var inApp=/FBAN|FBAV|Instagram|Line\/|WhatsApp|MicroMessenger|Snapchat|; wv\)/i.test(navigator.userAgent);
+    app.innerHTML='<div class="brand">we hung out</div><h1 class="big home-h">Turn your night into a zine.</h1>'+
+    '<h2 class="zq">What even is a zine<span>???</span></h2>'+
+    '<div class="zvid"><video id="zv" src="media/zine-loop.mp4" poster="media/zine-loop.jpg" autoplay muted loop playsinline preload="auto" aria-label="A printed zine being flipped through, page by page"></video></div>'+
+    '<p class="zline">8 pages. 1 sheet. 1 snip.</p><p class="zhi"><span>Your night, in your hands.</span></p>'+
+    '<input type="file" id="hfile" accept="image/*" multiple hidden>'+
+    '<button class="btn shutter" id="go">MAKE MY ZINE</button>'+
+    '<p class="tiny" style="text-align:center;max-width:none;margin-top:18px">Pick photos from a night out. We make the zine.<br>Tip: drag across photos to select lots at once.</p>'+
+    (inApp?'<p class="warn">Opened from another app? Downloads may not work here. Tap the \u2026 or share menu and choose <b>Open in browser</b>.</p>':'')+
+    '<div class="homelinks"><button class="link" id="live">Going out later? Start a live roll</button><button class="link" id="quick">Choose photos one by one</button><span id="homeshelf"></span></div>'+
+    '<div class="stickygo" id="stickygo"><button class="btn" id="go2">MAKE MY ZINE</button></div>';
+    var hf=document.getElementById('hfile');
+    // One tap opens the photos. It has to happen inside the tap, or phones block it.
+    function pick(){S.zid=null;S.design=null;S.mode='roll';S.editing=false;S.err=null;hf.click();}
+    document.getElementById('go').onclick=pick;document.getElementById('go2').onclick=pick;
+    hf.onchange=function(){var arr=Array.prototype.slice.call(hf.files);hf.value='';if(!arr.length)return;S.findBack='home';findScan(arr);};
+    // The floating button shows only until the big yellow one comes into view.
+    var sg=document.getElementById('stickygo'),go=document.getElementById('go');
+    function upd(){var r=go.getBoundingClientRect();sg.hidden=!(r.top>window.innerHeight-40);}
+    upd();
+    if('IntersectionObserver' in window){new IntersectionObserver(upd,{threshold:[0,0.25,0.5,1]}).observe(go);}
+    window.addEventListener('scroll',function onS(){if(!document.getElementById('stickygo')){window.removeEventListener('scroll',onS);return;}upd();},{passive:true});
+    var v=document.getElementById('zv');if(v){var pr=v.play&&v.play();if(pr&&pr.catch)pr.catch(function(){});}
+    document.getElementById('live').onclick=function(){S.zid=null;S.design=null;S.mode='roll';S.editing=false;S.err=null;S.phase='setup';render();};
     shelfLink('homeshelf','home');
     document.getElementById('quick').onclick=function(){S.zid=null;S.mode='quick';S.name='My zine';S.photos=[];S.seen={};S.sel=[];S.design=null;S.err=null;S.rejected=[];S.start=0;S.end=0;idbClear();S.phase='quick';save();render();};
   }
@@ -541,7 +572,7 @@ body.editing .top,body.editing .credit{display:none}
     '<div><label for="en">Ends</label><input type="time" id="en" value="'+hhmm(en)+'"></div></div>'+
     '<p class="tiny">Only photos taken between these two times are kept.</p><div class="spacer"></div>'+
     navBar(ed?'Back':'Back',ed?'Save':'Start roll');
-    document.getElementById('nb').onclick=function(){S.phase=ed?'roll':'grab';render();};
+    document.getElementById('nb').onclick=function(){S.phase=ed?'roll':'home';render();};
     document.getElementById('nn').onclick=function(){
       var dv=(document.getElementById('dt').value||ymd(new Date())).split('-');
       var t=function(id){var v=document.getElementById(id).value.split(':');return new Date(+dv[0],+dv[1]-1,+dv[2],+v[0],+v[1],0,0).getTime();};
