@@ -99,6 +99,9 @@ function resolveFit(fit, flags, count, d, box) {
 function layoutItem(it, unit, design, UW, H, k, measure, photoRects) {
   const ops = [];
   const size = (it.size || 20) * k;
+  const f = it.font || design.font;
+  const m0 = measure;
+  measure = (str, sz) => m0(str, sz, f);
   const cx = (it.cx == null ? 0.5 : it.cx) * UW;
   const cy = H * (1 - (it.cy == null ? 0.5 : it.cy));
   let txt = String(it.text == null ? "" : it.text);
@@ -136,11 +139,11 @@ function layoutItem(it, unit, design, UW, H, k, measure, photoRects) {
         ops.push({ t: "circle", cx: ix, cy: iy + r * 0.2, r: r * 0.36, c: bgc, fill: true });
       }
     }
-    ops.push({ t: "text", s: lines[0], x: x0 + padX + icoW, y: cy - size * 0.32, size, c: col, align: "left" });
+    ops.push({ t: "text", s: lines[0], x: x0 + padX + icoW, y: cy - size * 0.32, size, c: col, align: "left", f });
     box = { x: x0, y: y0, w: pw, h: ph };
   } else {
     const top = cy + bh / 2;
-    lines.forEach((s, i) => ops.push({ t: "text", s, x: cx, y: top - size * 0.85 - i * lh, size, c: col, align: "center" }));
+    lines.forEach((s, i) => ops.push({ t: "text", s, x: cx, y: top - size * 0.85 - i * lh, size, c: col, align: "center", f }));
     box = { x: cx - bw / 2 - 4 * k, y: cy - bh / 2 - 4 * k, w: bw + 8 * k, h: bh + 8 * k };
   }
   // keep very small items easy to grab
@@ -156,6 +159,21 @@ export function layoutUnit(unit, design, UW, H, k, measure, dims, flags) {
   const photoRects = [];
   if (unit.layout === "0") {
     ops.push({ t: "rect", x: 0, y: 0, w: UW, h: H, c: PALETTE[unit.bg || design.textBg || "ink"] || PALETTE.ink });
+  } else if (unit.layout === "free") {
+    if (unit.bgFill) ops.push({ t: "rect", x: 0, y: 0, w: UW, h: H, c: PALETTE[unit.bg || "ink"] || PALETTE.ink });
+    (unit.slots || []).forEach((slot, i) => {
+      const fr = slot.frame || { fx: 0, fy: 0, fw: 1, fh: 1 };
+      const box = { x: fr.fx * UW, y: H - (fr.fy + fr.fh) * H, w: fr.fw * UW, h: fr.fh * H };
+      const d = dims[slot.pid];
+      if (!d || box.w <= 0 || box.h <= 0) return;
+      const pl = placePhoto(d.iw, d.ih, box.w, box.h, "cover", slot.zoom, slot.panX, slot.panY);
+      const rect = { x: box.x + pl.dx, y: box.y + pl.dy, w: pl.dw, h: pl.dh };
+      const clip = intersect(box, { x: 0, y: 0, w: UW, h: H });
+      if (clip.w <= 0 || clip.h <= 0) return;
+      ops.push({ t: "img", ref: slot.pid, x: rect.x, y: rect.y, w: rect.w, h: rect.h, clip });
+      photoRects.push(clip);
+      hits.push({ kind: "slot", i, x: box.x, y: box.y, w: box.w, h: box.h, room: { x: Math.abs(box.w - pl.dw) / 2, y: Math.abs(box.h - pl.dh) / 2 } });
+    });
   } else {
     const m = (FRAME_MARGIN[design.frame] || 0) * k;
     const g = Math.max(m * 0.6, 6 * k);
@@ -254,7 +272,7 @@ export function translateOps(ops, off) {
 
 const toRgb = (c) => rgb(c[0] / 255, c[1] / 255, c[2] / 255);
 
-function runOps(ctx, ops, font, images) {
+function runOps(ctx, ops, fontOf, images) {
   for (const op of ops) {
     if (op.t === "rect") ctx.drawRect(op.x, op.y, op.w, op.h, { color: toRgb(op.c) });
     else if (op.t === "pill") {
@@ -271,9 +289,10 @@ function runOps(ctx, ops, font, images) {
       ctx.drawImageAt(images[op.ref], op.x, op.y, op.w, op.h);
       ctx.endClip();
     } else if (op.t === "text") {
-      const w = font.widthOfTextAtSize(op.s, op.size);
+      const f = fontOf(op.f);
+      const w = f.widthOfTextAtSize(op.s, op.size);
       const x = op.align === "center" ? op.x - w / 2 : op.align === "right" ? op.x - w : op.x;
-      ctx.drawText(op.s, x, op.y, { size: op.size, font, color: toRgb(op.c) });
+      ctx.drawText(op.s, x, op.y, { size: op.size, font: f, color: toRgb(op.c) });
     }
   }
 }
@@ -286,10 +305,17 @@ const NO_FANCY_FEATURES = { liga: false, clig: false, calt: false, rlig: false, 
 // fontBytes: { slab, bold, hand, serif, type } TTFs.
 export async function renderZine({ pdfDoc, design, paperSize = "A4", images, dims, fontBytes = {}, cutGuide = true }) {
   pdfDoc.registerFontkit(fontkit);
-  const bytes = fontBytes[design.font];
-  const font = bytes ? await pdfDoc.embedFont(bytes, { subset: false, features: NO_FANCY_FEATURES }) : await pdfDoc.embedFont(StandardFonts.TimesRomanBold);
+  const fonts = {};
+  const used = new Set([design.font]);
+  [...(design.pages || []), ...Object.values(design.spreads || {})].forEach((u) => (u && u.items || []).forEach((it) => { if (it.font) used.add(it.font); }));
+  for (const key of used) {
+    const b = fontBytes[key];
+    if (b) fonts[key] = await pdfDoc.embedFont(b, { subset: false, features: NO_FANCY_FEATURES });
+  }
+  const font = fonts[design.font] || await pdfDoc.embedFont(StandardFonts.TimesRomanBold);
   const helv = await pdfDoc.embedFont(StandardFonts.Helvetica);
-  const measure = (s, size) => font.widthOfTextAtSize(s, size);
+  const fontOf = (k) => (k && fonts[k]) || font;
+  const measure = (s, size, k) => fontOf(k).widthOfTextAtSize(s, size);
   const { sheet, panels, panelWidth } = getImpositionLayout(paperSize);
 
   const page = pdfDoc.addPage([sheet.width, sheet.height]);
@@ -299,7 +325,7 @@ export async function renderZine({ pdfDoc, design, paperSize = "A4", images, dim
     const ops = translateOps(u.ops, u.off);
     // a stretched photo must not spill onto the neighbouring panel; the 0.6pt overlap at the join stops a hairline showing between the two halves
     if (u.isSpread) ctx.beginClip(u.off ? -0.6 : 0, 0, panel.width + 0.6, panel.height);
-    runOps(ctx, ops, font, images);
+    runOps(ctx, ops, fontOf, images);
     if (u.isSpread) ctx.endClip();
   }
   if (cutGuide) {
