@@ -26,7 +26,7 @@ export function mount(container, pages, aspect, opts = {}) {
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.VSMShadowMap;
   const cv = renderer.domElement;
-  cv.style.cssText = "display:block;width:100%;height:100%;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none";
+  cv.style.cssText = "display:block;width:100%;height:100%;touch-action:pan-y;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none";
   container.appendChild(cv);
 
   const scene = new THREE.Scene();
@@ -174,60 +174,73 @@ export function mount(container, pages, aspect, opts = {}) {
     const hit = ray.intersectObjects(meshes, false)[0];
     return hit ? hit.object.userData.page : null;
   }
-  let g = null, lastTap = 0, holdT = 0;
+  let g = null, lastTap = 0, holdT = 0, tapT = 0;
+  const TAP_GAP = 260; // a second tap within this time is a double-tap (edit), so a single tap waits this long to turn
   cv.addEventListener("pointerdown", (ev) => {
-    // If an earlier gesture never got its "finger up" (the phone took it over), close it off
-    // instead of ignoring every touch after it.
-    if (g) end({ pointerId: g.id, clientX: g.lx, clientY: g.y }, true);
+    const now = performance.now();
+    if (g) {
+      // a second finger while the first is still busy: ignore it (no accidental turns while pinching)
+      if (now - g.le < 900) { clearTimeout(holdT); return; }
+      // an earlier gesture that never got its "finger up" (the phone took it over): close it off
+      end({ pointerId: g.id, clientX: g.lx, clientY: g.y }, true);
+    }
     try { cv.setPointerCapture(ev.pointerId); } catch (e) {}
-    g = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, t: performance.now(), k: null, dir: 0, moved: false, lx: ev.clientX, lt: performance.now(), v: 0 };
+    g = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, k: null, moved: false, lx: ev.clientX, le: now, hist: [[now, ev.clientX]] };
     clearTimeout(holdT);
-    holdT = setTimeout(() => { if (g && !g.moved && opts.onHold) { const p = pageAt(ev); g = null; if (p != null) opts.onHold(p); } }, 520);
+    holdT = setTimeout(() => { if (g && !g.moved && opts.onHold) { const p = pageAt(ev); clearTimeout(tapT); lastTap = 0; g = null; if (p != null) opts.onHold(p); } }, 480);
   });
   cv.addEventListener("pointermove", (ev) => {
     if (!g || ev.pointerId !== g.id) return;
+    const now = performance.now(); g.le = now;
     const dx = ev.clientX - g.x, dy = ev.clientY - g.y;
     if (!g.moved && Math.hypot(dx, dy) < 8) return;
     if (!g.moved) {
       g.moved = true; clearTimeout(holdT);
-      if (Math.abs(dy) > Math.abs(dx) * 1.2) { g.dir = 0; return; } // vertical: let it be
-      g.dir = dx < 0 ? 1 : -1;
-      const tc = turnedCount();
-      g.k = g.dir === 1 ? (tc < n ? tc : null) : (tc > 0 ? tc - 1 : null);
-      if (g.k != null) { for (let i = anims.length - 1; i >= 0; i--) if (anims[i].k === g.k) anims.splice(i, 1); g.base = angle[g.k]; }
-      dragging = true;
+      if (Math.abs(dy) > Math.abs(dx)) { g.k = null; return; } // vertical: that's a scroll, not a turn
+      const dir = dx < 0 ? 1 : -1, tc = turnedCount();
+      g.k = dir === 1 ? (tc < n ? tc : null) : (tc > 0 ? tc - 1 : null);
+      if (g.k != null) {
+        for (let i = anims.length - 1; i >= 0; i--) if (anims[i].k === g.k) anims.splice(i, 1);
+        // the page edge follows your finger: work out where along the turn the page already is
+        g.pagePx = cv.getBoundingClientRect().width * 0.42;
+        g.c0 = Math.cos(angle[g.k]); g.x0 = ev.clientX;
+        dragging = true;
+      }
     }
     if (g.k == null) return;
-    const now = performance.now();
-    g.v = (ev.clientX - g.lx) / Math.max(1, now - g.lt); g.lx = ev.clientX; g.lt = now;
-    const pagePx = cv.getBoundingClientRect().width * 0.44;
-    const f = clamp(-dx / (pagePx * 1.5), -1, 1);
-    angle[g.k] = clamp(g.base + f * Math.PI, 0, Math.PI);
+    ev.preventDefault && ev.preventDefault();
+    g.lx = ev.clientX; g.hist.push([now, ev.clientX]); while (g.hist.length > 2 && now - g.hist[0][0] > 90) g.hist.shift();
+    const c = clamp(g.c0 + (ev.clientX - g.x0) / g.pagePx, -1, 1);
+    angle[g.k] = Math.acos(c);
     kick();
   });
   function end(ev, cancel) {
     if (!g || ev.pointerId !== g.id) return;
     clearTimeout(holdT);
     const G = g; g = null; dragging = false;
-    if (cancel && G.k != null) { setTarget(G.k, angle[G.k] > Math.PI / 2 ? Math.PI : 0); return; }
-    if (!G.moved && !cancel) {
+    if (cancel) { if (G.k != null) setTarget(G.k, angle[G.k] > Math.PI / 2 ? Math.PI : 0); return; }
+    if (!G.moved) {
       const now = performance.now();
-      if (now - lastTap < 300) { lastTap = 0; const p = pageAt(ev); if (p != null && opts.onHold) opts.onHold(p); return; }
+      if (now - lastTap < TAP_GAP) { clearTimeout(tapT); lastTap = 0; const p = pageAt(ev); if (p != null && opts.onHold) opts.onHold(p); return; }
       lastTap = now;
       const r = cv.getBoundingClientRect(), xr = (ev.clientX - r.left) / r.width;
-      setTimeout(() => { if (lastTap === now) { if (xr > 0.5) next(); else prev(); } }, 220);
+      clearTimeout(tapT); tapT = setTimeout(() => { lastTap = 0; if (xr > 0.5) next(); else prev(); }, TAP_GAP);
       return;
     }
     if (G.k == null) return;
-    const a = angle[G.k], fling = G.v < -0.35 ? 1 : G.v > 0.35 ? -1 : 0;
+    // speed over the last ~90ms, so a tiny wobble as you lift your finger can't send the page the wrong way
+    const h = G.hist, a0 = h[0], a1 = h[h.length - 1], v = (a1[1] - a0[1]) / Math.max(16, a1[0] - a0[0]);
+    const a = angle[G.k];
     let to = a > Math.PI / 2 ? Math.PI : 0;
-    if (fling === 1) to = Math.PI; else if (fling === -1) to = 0;
-    setTarget(G.k, to, fling ? 1.6 : 1);
+    if (v < -0.45 && a > 0.12) to = Math.PI; else if (v > 0.45 && a < Math.PI - 0.12) to = 0;
+    setTarget(G.k, to, Math.abs(v) > 0.45 ? 1.5 : 1);
   }
   cv.addEventListener("pointerup", (e) => end(e, false));
   cv.addEventListener("pointercancel", (e) => end(e, true));
   cv.addEventListener("lostpointercapture", (e) => { if (g && e.pointerId === g.id) end(e, true); });
   window.addEventListener("blur", () => { if (g) end({ pointerId: g.id, clientX: g.lx, clientY: g.y }, true); });
+  // the page edge follows the finger, so stop the browser treating a sideways drag as anything else
+  cv.addEventListener("touchmove", (e) => { if (g && g.k != null && e.cancelable) e.preventDefault(); }, { passive: false });
   cv.addEventListener("contextmenu", (e) => e.preventDefault());
 
   const ro = new ResizeObserver(() => {
@@ -246,6 +259,6 @@ export function mount(container, pages, aspect, opts = {}) {
     update(i) { tex[i].needsUpdate = true; kick(); },
     // for tests and video capture: draw a given moment without the clock
     frame(emergeAt) { emerge = emergeAt; draw(); },
-    destroy() { dead = true; ro.disconnect(); cancelAnimationFrame(raf); renderer.dispose(); tex.forEach((t) => t.dispose()); cv.remove(); },
+    destroy() { dead = true; clearTimeout(holdT); clearTimeout(tapT); ro.disconnect(); cancelAnimationFrame(raf); tex.forEach((t) => t.dispose()); renderer.dispose(); try { renderer.forceContextLoss(); } catch (e) {} cv.remove(); },
   };
 }
