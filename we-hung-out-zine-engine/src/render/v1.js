@@ -236,7 +236,7 @@ export function unitOps(design, idx, W, H, measure, dims) {
   const ops = shiftOps(r.ops, s, s);
   const hits = r.hits.map((h) => ({ ...h, x: h.x + s, y: h.y + s }));
   // the back page (page 8) is the left half of the outer spread, or a page of its own
-  if (idx === 7 || (isSpread && pr[0] === 7)) ops.push(...creditOps(W, s, k, measure));
+  // (The back-page credit line was removed: it spoiled the look of the printed zine.)
   return { ops, hits, UW, off: isSpread && idx === pr[1] ? W : 0, isSpread, unit, key: isSpread ? "s" + pr[0] : "p" + idx };
 }
 
