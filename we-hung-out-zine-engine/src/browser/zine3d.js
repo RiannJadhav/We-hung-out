@@ -102,8 +102,12 @@ export function mount(container, pages, aspect, opts = {}) {
   // ---- state ----
   const n = leaves.length;
   const angle = new Array(n).fill(0);
-  let turned = Math.max(0, Math.min(n, opts.startLeaf || 0));
-  for (let k = 0; k < turned; k++) angle[k] = Math.PI;
+  // where each leaf is headed (0 = right side, PI = turned over). The page you're on comes from this,
+  // never from a separate counter, so a fling or a cancelled drag can't leave it out of step.
+  const target = new Array(n).fill(0);
+  const start0 = Math.max(0, Math.min(n, opts.startLeaf || 0));
+  for (let k = 0; k < start0; k++) { angle[k] = Math.PI; target[k] = Math.PI; }
+  const turnedCount = () => target.filter((a) => a > 0).length;
   let emerge = opts.emerge === false ? 1 : 0, emergeStart = performance.now();
   const anims = []; // {k, from, to, t0, dur}
 
@@ -156,12 +160,9 @@ export function mount(container, pages, aspect, opts = {}) {
     anims.push({ k, from, to, t0: performance.now(), dur: Math.max(140, 520 * frac / speed) });
     kick();
   }
-  function settle() {
-    turned = angle.filter((a) => a > Math.PI / 2).length;
-    if (opts.onTurn) opts.onTurn(turned);
-  }
-  function next() { if (turned < n) { animateTo(turned, Math.PI); turned++; if (opts.onTurn) opts.onTurn(turned); } }
-  function prev() { if (turned > 0) { turned--; animateTo(turned, 0); if (opts.onTurn) opts.onTurn(turned); } }
+  function setTarget(k, to, speed) { target[k] = to; animateTo(k, to, speed); if (opts.onTurn) opts.onTurn(turnedCount()); }
+  function next() { const k = turnedCount(); if (k < n) setTarget(k, Math.PI); }
+  function prev() { const k = turnedCount(); if (k > 0) setTarget(k - 1, 0); }
 
   // ---- touch: drag a page to turn it, tap a side to turn, hold or double-tap to edit ----
   const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
@@ -175,7 +176,9 @@ export function mount(container, pages, aspect, opts = {}) {
   }
   let g = null, lastTap = 0, holdT = 0;
   cv.addEventListener("pointerdown", (ev) => {
-    if (g) return;
+    // If an earlier gesture never got its "finger up" (the phone took it over), close it off
+    // instead of ignoring every touch after it.
+    if (g) end({ pointerId: g.id, clientX: g.lx, clientY: g.y }, true);
     try { cv.setPointerCapture(ev.pointerId); } catch (e) {}
     g = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, t: performance.now(), k: null, dir: 0, moved: false, lx: ev.clientX, lt: performance.now(), v: 0 };
     clearTimeout(holdT);
@@ -189,7 +192,8 @@ export function mount(container, pages, aspect, opts = {}) {
       g.moved = true; clearTimeout(holdT);
       if (Math.abs(dy) > Math.abs(dx) * 1.2) { g.dir = 0; return; } // vertical: let it be
       g.dir = dx < 0 ? 1 : -1;
-      g.k = g.dir === 1 ? (turned < n ? turned : null) : (turned > 0 ? turned - 1 : null);
+      const tc = turnedCount();
+      g.k = g.dir === 1 ? (tc < n ? tc : null) : (tc > 0 ? tc - 1 : null);
       if (g.k != null) { for (let i = anims.length - 1; i >= 0; i--) if (anims[i].k === g.k) anims.splice(i, 1); g.base = angle[g.k]; }
       dragging = true;
     }
@@ -205,6 +209,7 @@ export function mount(container, pages, aspect, opts = {}) {
     if (!g || ev.pointerId !== g.id) return;
     clearTimeout(holdT);
     const G = g; g = null; dragging = false;
+    if (cancel && G.k != null) { setTarget(G.k, angle[G.k] > Math.PI / 2 ? Math.PI : 0); return; }
     if (!G.moved && !cancel) {
       const now = performance.now();
       if (now - lastTap < 300) { lastTap = 0; const p = pageAt(ev); if (p != null && opts.onHold) opts.onHold(p); return; }
@@ -217,11 +222,12 @@ export function mount(container, pages, aspect, opts = {}) {
     const a = angle[G.k], fling = G.v < -0.35 ? 1 : G.v > 0.35 ? -1 : 0;
     let to = a > Math.PI / 2 ? Math.PI : 0;
     if (fling === 1) to = Math.PI; else if (fling === -1) to = 0;
-    animateTo(G.k, to, fling ? 1.6 : 1);
-    setTimeout(settle, 10);
+    setTarget(G.k, to, fling ? 1.6 : 1);
   }
   cv.addEventListener("pointerup", (e) => end(e, false));
   cv.addEventListener("pointercancel", (e) => end(e, true));
+  cv.addEventListener("lostpointercapture", (e) => { if (g && e.pointerId === g.id) end(e, true); });
+  window.addEventListener("blur", () => { if (g) end({ pointerId: g.id, clientX: g.lx, clientY: g.y }, true); });
   cv.addEventListener("contextmenu", (e) => e.preventDefault());
 
   const ro = new ResizeObserver(() => {
@@ -234,7 +240,8 @@ export function mount(container, pages, aspect, opts = {}) {
 
   return {
     next, prev,
-    get turned() { return turned; },
+    get turned() { return turnedCount(); },
+    get angles() { return angle.slice(); },
     // redraw one page after it was edited (pageIndex 0-7)
     update(i) { tex[i].needsUpdate = true; kick(); },
     // for tests and video capture: draw a given moment without the clock

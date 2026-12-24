@@ -208,7 +208,7 @@ body.editing .top,body.editing .credit{display:none}
 .pop button.del{background:#ffd6d6}
 .pop[hidden],.toast[hidden]{display:none}
 .z3d{position:relative;margin-top:14px}
-.z3d.on{height:min(64vh,560px);margin-left:-16px;margin-right:-16px}
+.z3d.on{height:min(64vh,560px)} /* kept off the screen edges: an edge swipe is the iPhone's own Back gesture */
 .z3d.on .pvgrid{display:none}
 .z3dhint{text-align:center;font-size:13px;opacity:.7;margin:2px 0 0;max-width:none}
 .shelf{display:grid;grid-template-columns:repeat(2,1fr);gap:18px 14px;margin-top:16px}
