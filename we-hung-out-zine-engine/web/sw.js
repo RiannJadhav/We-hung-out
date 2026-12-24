@@ -1,9 +1,9 @@
 // Network-first service worker: the site always loads the newest version
 // when online (so updates show up in the installed app too), and falls
 // back to the last copy it saw when offline.
-var CACHE = 'who-v14';
+var CACHE = 'who-v15';
 var SHELL = ['./', 'index.html', 'manifest.webmanifest', 'icons/icon-192.png',
-  'fonts/bricolage-var.woff2', 'fonts/caveat-600.woff2', 'zine-engine.js',
+  'fonts/bricolage-var.woff2', 'fonts/caveat-600.woff2', 'zine-engine.js', 'zine3d.js',
   'fonts/slab.ttf', 'fonts/bold.ttf', 'fonts/hand.ttf', 'fonts/serif.ttf', 'fonts/type.ttf'];
 
 self.addEventListener('install', function (e) {

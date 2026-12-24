@@ -207,6 +207,10 @@ body.editing .top,body.editing .credit{display:none}
 .pop button{font:inherit;font-weight:800;font-size:14px;border:0;background:#ebe9e1;border-radius:999px;padding:9px 12px;color:var(--ink);cursor:pointer}
 .pop button.del{background:#ffd6d6}
 .pop[hidden],.toast[hidden]{display:none}
+.z3d{position:relative;margin-top:14px}
+.z3d.on{height:min(64vh,560px);margin-left:-16px;margin-right:-16px}
+.z3d.on .pvgrid{display:none}
+.z3dhint{text-align:center;font-size:13px;opacity:.7;margin:2px 0 0;max-width:none}
 .shelf{display:grid;grid-template-columns:repeat(2,1fr);gap:18px 14px;margin-top:16px}
 .zcard{display:flex;flex-direction:column;gap:3px;min-width:0}
 .zopen{border:0;padding:0;background:var(--print-white);border-radius:6px;box-shadow:0 5px 0 var(--ink);cursor:pointer;aspect-ratio:1/1.414;overflow:hidden}
@@ -1319,12 +1323,12 @@ body.editing .top,body.editing .credit{display:none}
     shelfSoon();
     var cells='';for(var i=0;i<8;i++)cells+='<button class="pvc" data-go="'+i+'" aria-label="Edit page '+(i+1)+'"><canvas data-i="'+i+'" data-w="240"></canvas><span>'+(i+1)+'</span></button>';
     app.innerHTML='<div class="brand">'+esc(S.name)+'</div><h1 class="mid" style="font-weight:800;letter-spacing:-.035em;line-height:.92;margin:0">Your zine is ready.</h1>'+
+      '<div class="z3d" id="z3d"><div class="pvgrid" id="z3dgrid">'+cells+'</div></div><p class="z3dhint" id="z3dhint" hidden>Swipe to turn \u00b7 hold a page to edit</p>'+
       (S.autoInfo?'<p>We picked '+S.autoInfo.picked+' of your '+S.autoInfo.total+' photos'+autoWhy(S.autoInfo)+'. Download it as it is, or tap a page to adjust it.</p><div><button class="link" id="repick" style="padding-left:0">Change the picks</button></div>':
       '<p>Here are your 8 pages. Download it as it is, or tap a page to adjust it.</p>')+
       (S.err?'<p class="err">'+esc(S.err)+'</p>':'')+
       (S.trimmed&&S.autoInfo?'<p class="warn">That night had '+S.trimmed+' photos, so we looked at '+AUTO_MAX+' of them, spread across the night.</p>':'')+
       (S.unsaved?'<p class="warn"><b>Heads up:</b> your phone wouldn\u2019t let us save the photos, so this zine disappears if you close the tab. Download the PDF before you leave.</p>':'')+
-      '<div class="pvgrid">'+cells+'</div>'+
       '<label>Paper</label><div class="seg"><button data-p="A4" class="'+(S.paper==='A4'?'sel':'')+'">A4</button><button data-p="A3" class="'+(S.paper==='A3'?'sel':'')+'">A3</button><button data-p="LETTER" class="'+(S.paper==='LETTER'?'sel':'')+'">US Letter</button></div>'+
       '<div style="height:16px"></div><button class="btn" id="dl" style="width:100%">Download as is (PDF)</button>'+
       '<div style="height:12px"></div><button class="btn alt" id="cu" style="width:100%">Customize</button>'+
@@ -1346,6 +1350,54 @@ body.editing .top,body.editing .credit{display:none}
     bindInstall();warmPdf();
     (shelfT?shelfNow():Promise.resolve()).then(function(){if(S.phase==='ready')shelfLink('readyshelf','ready');});
     repaintAll();
+    show3D();
+  }
+
+  /* ---------- the zine as a 3D object you can page through ---------- */
+  var z3dView=null,z3dLoad=null;
+  function loadZine3D(){
+    if(window.Zine3D)return Promise.resolve();
+    if(!z3dLoad)z3dLoad=new Promise(function(res,rej){var sc=document.createElement('script');sc.src='zine3d.js';sc.onload=res;sc.onerror=rej;document.head.appendChild(sc);});
+    return z3dLoad;
+  }
+  function killZine3D(){if(z3dView){try{z3dView.destroy();}catch(e){}z3dView=null;}}
+  // Very faint wear: a little shading and a few fine creases, mostly near the edges.
+  function addCreases(c,w,h,seed){
+    var r=seed*9301+49297;function rnd(){r=(r*9301+49297)%233280;return r/233280;}
+    var g,e=Math.round(w*0.035);
+    [[0,0,e,0],[w,0,w-e,0],[0,0,0,e],[0,h,0,h-e]].forEach(function(q){
+      g=c.createLinearGradient(q[0],q[1],q[2],q[3]);g.addColorStop(0,'rgba(0,0,0,0.07)');g.addColorStop(1,'rgba(0,0,0,0)');c.fillStyle=g;c.fillRect(0,0,w,h);
+    });
+    c.lineCap='round';
+    for(var i=0;i<7;i++){
+      var side=Math.floor(rnd()*4),t=0.1+rnd()*0.8,d=rnd()*0.09,len=(0.05+rnd()*0.12)*w,a=(rnd()-0.5)*0.9;
+      var x=side===0?d*w:side===1?w-d*w:t*w,y=side===2?d*h:side===3?h-d*h:t*h;
+      if(side<2)a+=Math.PI/2;
+      var dx=Math.cos(a)*len/2,dy=Math.sin(a)*len/2,lw=Math.max(1,w/900);
+      c.lineWidth=lw;c.strokeStyle='rgba(255,255,255,0.13)';c.beginPath();c.moveTo(x-dx,y-dy);c.lineTo(x+dx,y+dy);c.stroke();
+      c.strokeStyle='rgba(0,0,0,0.07)';c.beginPath();c.moveTo(x-dx+lw,y-dy+lw);c.lineTo(x+dx+lw,y+dy+lw);c.stroke();
+    }
+  }
+  function pageCanvases(){
+    var out=[];
+    for(var i=0;i<8;i++){var cv=document.createElement('canvas');paintPage(cv,i,900,{});var c=cv.getContext('2d');c.setTransform(1,0,0,1,0,0);addCreases(c,cv.width,cv.height,i+3);out.push(cv);}
+    return out;
+  }
+  function show3D(){
+    killZine3D();
+    var box=document.getElementById('z3d');if(!box)return;
+    if(!(window.WebGLRenderingContext))return;
+    Promise.all([loadZine3D(),prepareAssets()]).then(function(){
+      if(S.phase!=='ready'||!document.body.contains(box)||!Zine3D.supported())return;
+      var ps=ZineEngine.panelSize(S.paper),pages=pageCanvases();
+      var first=S.emergedFor!==S.zid;S.emergedFor=S.zid;
+      box.classList.add('on');
+      z3dView=Zine3D.mount(box,pages,ps.w/ps.h,{emerge:first,startLeaf:first?0:(S.viewLeaf||0),
+        onTurn:function(k){S.viewLeaf=k;},
+        onHold:function(p){S.idx=p;S.phase='custom';render();}});
+      window.__z3d=z3dView;
+      var hint=document.getElementById('z3dhint');if(hint)hint.hidden=false;
+    }).catch(function(e){console.warn('3D view unavailable',e);});
   }
 
   /* ---------- customize: direct editing on the page ---------- */
@@ -1822,6 +1874,7 @@ body.editing .top,body.editing .credit{display:none}
   /* ---------- router, logo, timers ---------- */
   function render(){
     var p=S.phase;
+    if(typeof killZine3D==='function')killZine3D();
     document.body.classList.remove('editing');
     if(p==='home')home();else if(p==='grab')grab();else if(p==='setup')setup();
     else if(p==='roll')roll();else if(p==='quick')quick();else if(p==='find')findScreen();

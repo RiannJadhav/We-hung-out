@@ -1,0 +1,244 @@
+// The zine as a real object: it rises into view, and you turn its pages with your finger.
+// Built on three.js. Bundled to web/zine3d.js (global Zine3D) by `npm run build:3d`.
+import * as THREE from "three";
+
+const PAGE_ORDER = [[1, 2], [3, 4], [5, 6], [7, 8]]; // [front, back] of each leaf, page numbers 1-8
+
+export function supported() {
+  try {
+    const c = document.createElement("canvas");
+    return !!(window.WebGLRenderingContext && (c.getContext("webgl2") || c.getContext("webgl")));
+  } catch (e) { return false; }
+}
+
+// pages: 8 canvases (page 1..8, in order). aspect: page width / height.
+// opts: { emerge: bool, startLeaf: 0-4, onHold(pageIndex0to7), onTurn(leafCount) }
+export function mount(container, pages, aspect, opts = {}) {
+  const PW = 74.25, PH = PW / aspect, T = 0.32, NS = 32;
+  let W = container.clientWidth, H = container.clientHeight;
+
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: "high-performance" });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2.5));
+  renderer.setSize(W, H);
+  renderer.setClearColor(0x000000, 0);
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.toneMapping = THREE.NoToneMapping;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.VSMShadowMap;
+  const cv = renderer.domElement;
+  cv.style.cssText = "display:block;width:100%;height:100%;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none";
+  container.appendChild(cv);
+
+  const scene = new THREE.Scene();
+  scene.add(new THREE.HemisphereLight(0xffffff, 0xd8dcff, 1.9));
+  const key = new THREE.DirectionalLight(0xffffff, 1.1);
+  key.position.set(-90, 380, -120);
+  key.castShadow = true;
+  key.shadow.mapSize.set(1024, 1024);
+  key.shadow.radius = 12; key.shadow.blurSamples = 16; key.shadow.bias = -0.0008;
+  Object.assign(key.shadow.camera, { left: -200, right: 200, top: 200, bottom: -200, near: 10, far: 900 });
+  scene.add(key);
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(1200, 1200), new THREE.ShadowMaterial({ opacity: 0.28 }));
+  ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
+
+  // soft contact shadow right under the paper
+  const sc = document.createElement("canvas"); sc.width = sc.height = 128;
+  { const c = sc.getContext("2d"); c.filter = "blur(9px)"; c.fillStyle = "rgba(10,14,60,0.55)"; c.fillRect(22, 22, 84, 84); }
+  const contact = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(sc), transparent: true, depthWrite: false }));
+  contact.geometry.rotateX(-Math.PI / 2); contact.position.y = 0.04; scene.add(contact);
+
+  const maxAniso = renderer.capabilities.getMaxAnisotropy();
+  const tex = pages.map((c) => { const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = maxAniso; return t; });
+
+  function leafGeometry(mirror) {
+    const g = new THREE.BufferGeometry();
+    const pos = new Float32Array((NS + 1) * 2 * 3), uv = new Float32Array((NS + 1) * 2 * 2), idx = [];
+    for (let i = 0; i <= NS; i++) for (let j = 0; j < 2; j++) { const k = i * 2 + j; uv[k * 2] = mirror ? 1 - i / NS : i / NS; uv[k * 2 + 1] = 1 - j; }
+    for (let i = 0; i < NS; i++) { const a = i * 2, b = a + 1, c = a + 2, d = a + 3; idx.push(a, b, c, b, d, c); }
+    g.setIndex(idx); g.setAttribute("position", new THREE.BufferAttribute(pos, 3)); g.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
+    return g;
+  }
+  const book = new THREE.Group(); scene.add(book);
+  const leaves = PAGE_ORDER.map((fb, k) => {
+    const gF = leafGeometry(false), gB = leafGeometry(true);
+    const mat = (t, side) => new THREE.MeshStandardMaterial({ map: t, roughness: 0.75, metalness: 0, side, polygonOffset: true, polygonOffsetFactor: -1 - k, polygonOffsetUnits: -1 - k });
+    const mF = new THREE.Mesh(gF, mat(tex[fb[0] - 1], THREE.FrontSide)), mB = new THREE.Mesh(gB, mat(tex[fb[1] - 1], THREE.BackSide));
+    mF.userData.page = fb[0] - 1; mB.userData.page = fb[1] - 1;
+    [mF, mB].forEach((m) => { m.castShadow = true; m.receiveShadow = true; book.add(m); });
+    return { gF, gB, mF, mB };
+  });
+  // the paper's thickness under each pile
+  const edgeMat = new THREE.MeshStandardMaterial({ color: 0xf6f5f2, roughness: 0.9 });
+  const pileR = new THREE.Mesh(new THREE.BoxGeometry(PW, 1, PH), edgeMat), pileL = pileR.clone();
+  [pileR, pileL].forEach((m) => { m.castShadow = true; book.add(m); });
+
+  // Zine pages are small and stiff: they bend only a little as they turn.
+  function bend(leaf, theta, y0) {
+    const s = Math.sin(theta), ds = PW / NS;
+    for (const g of [leaf.gF, leaf.gB]) {
+      const p = g.attributes.position.array;
+      let x = 0, y = y0;
+      for (let i = 0; i <= NS; i++) {
+        const u = i / NS;
+        const a = Math.min(Math.PI, Math.max(0, theta + 0.3 * s * Math.pow(u, 1.5) - 0.08 * s * u));
+        if (i > 0) { x += Math.cos(a) * ds; y += Math.sin(a) * ds; }
+        for (let j = 0; j < 2; j++) { const k = (i * 2 + j) * 3; p[k] = x; p[k + 1] = y; p[k + 2] = j === 0 ? -PH / 2 : PH / 2; }
+      }
+      g.attributes.position.needsUpdate = true; g.computeVertexNormals(); g.computeBoundingSphere();
+    }
+  }
+
+  const camera = new THREE.PerspectiveCamera(26, W / H, 1, 5000);
+  let restOpen = 400, restClosed = 300;
+  function fit() {
+    // open: the spread fills ~88% of the width; closed: the cover fills ~64%. Both stay inside ~84% of the height.
+    const vfov = (camera.fov * Math.PI) / 180, tanH = Math.tan(vfov / 2);
+    const byH = (PH / 0.84) / (2 * tanH);
+    restOpen = Math.max(byH, ((2 * PW) / 0.88) / (2 * tanH * camera.aspect));
+    restClosed = Math.max(byH, (PW / 0.64) / (2 * tanH * camera.aspect));
+  }
+  fit();
+
+  // ---- state ----
+  const n = leaves.length;
+  const angle = new Array(n).fill(0);
+  let turned = Math.max(0, Math.min(n, opts.startLeaf || 0));
+  for (let k = 0; k < turned; k++) angle[k] = Math.PI;
+  let emerge = opts.emerge === false ? 1 : 0, emergeStart = performance.now();
+  const anims = []; // {k, from, to, t0, dur}
+
+  const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
+  const lerp = (a, b, x) => a + (b - a) * x;
+  const eOutExpo = (x) => (x >= 1 ? 1 : 1 - Math.pow(2, -10 * x));
+  const eOutCubic = (x) => 1 - Math.pow(1 - x, 3);
+  const eSoft = (x) => (x < 0.5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2);
+
+  function draw() {
+    angle.forEach((a, k) => bend(leaves[k], a, lerp((n - 1 - k) * T, k * T, a / Math.PI) + T * 0.5 + 0.6));
+    const right = angle.filter((a) => a < Math.PI / 2).length, left = n - right;
+    pileR.scale.y = Math.max(0.01, right * T * 0.9); pileR.position.set(PW / 2, pileR.scale.y / 2, 0); pileR.visible = right > 0;
+    pileL.scale.y = Math.max(0.01, left * T * 0.9); pileL.position.set(-PW / 2, pileL.scale.y / 2, 0); pileL.visible = left > 0;
+    // keep what you're looking at centred: cover, spread, or back cover
+    const o1 = eSoft(angle[0] / Math.PI), o4 = eSoft(angle[n - 1] / Math.PI);
+    book.position.x = lerp(-PW / 2, 0, o1) + lerp(0, PW / 2, o4);
+    const open = o1 * (1 - o4);
+    contact.scale.set(PW * (1.22 + open), 1, PH * 1.18);
+    contact.position.x = 1.5;
+    // the zine rises towards you and settles
+    const e = eOutExpo(emerge);
+    const dist = lerp(restClosed, restOpen, eSoft(open)) * lerp(2.6, 1, e);
+    const tilt = lerp(0.42, 0.1, e); // a little perspective at rest keeps it feeling like an object
+    camera.position.set(0, Math.cos(tilt) * dist, Math.sin(tilt) * dist);
+    camera.lookAt(0, 0, 0);
+    book.rotation.y = lerp(-0.22, 0, eOutCubic(emerge));
+    cv.style.opacity = String(clamp(emerge * 4));
+    renderer.render(scene, camera);
+  }
+
+  let raf = 0, dragging = false, dead = false;
+  function tick() {
+    raf = 0; if (dead) return;
+    const now = performance.now();
+    if (emerge < 1) emerge = clamp((now - emergeStart) / 1100);
+    for (let i = anims.length - 1; i >= 0; i--) {
+      const A = anims[i], p = clamp((now - A.t0) / A.dur);
+      angle[A.k] = lerp(A.from, A.to, eOutCubic(p));
+      if (p >= 1) anims.splice(i, 1);
+    }
+    draw();
+    if (emerge < 1 || anims.length || dragging) raf = requestAnimationFrame(tick);
+  }
+  function kick() { if (!raf && !dead) raf = requestAnimationFrame(tick); }
+
+  function animateTo(k, to, speed = 1) {
+    for (let i = anims.length - 1; i >= 0; i--) if (anims[i].k === k) anims.splice(i, 1);
+    const from = angle[k], frac = Math.abs(to - from) / Math.PI;
+    anims.push({ k, from, to, t0: performance.now(), dur: Math.max(140, 520 * frac / speed) });
+    kick();
+  }
+  function settle() {
+    turned = angle.filter((a) => a > Math.PI / 2).length;
+    if (opts.onTurn) opts.onTurn(turned);
+  }
+  function next() { if (turned < n) { animateTo(turned, Math.PI); turned++; if (opts.onTurn) opts.onTurn(turned); } }
+  function prev() { if (turned > 0) { turned--; animateTo(turned, 0); if (opts.onTurn) opts.onTurn(turned); } }
+
+  // ---- touch: drag a page to turn it, tap a side to turn, hold or double-tap to edit ----
+  const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
+  function pageAt(ev) {
+    const r = cv.getBoundingClientRect();
+    ndc.set(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1);
+    ray.setFromCamera(ndc, camera);
+    const meshes = []; leaves.forEach((l) => { meshes.push(l.mF, l.mB); });
+    const hit = ray.intersectObjects(meshes, false)[0];
+    return hit ? hit.object.userData.page : null;
+  }
+  let g = null, lastTap = 0, holdT = 0;
+  cv.addEventListener("pointerdown", (ev) => {
+    if (g) return;
+    try { cv.setPointerCapture(ev.pointerId); } catch (e) {}
+    g = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, t: performance.now(), k: null, dir: 0, moved: false, lx: ev.clientX, lt: performance.now(), v: 0 };
+    clearTimeout(holdT);
+    holdT = setTimeout(() => { if (g && !g.moved && opts.onHold) { const p = pageAt(ev); g = null; if (p != null) opts.onHold(p); } }, 520);
+  });
+  cv.addEventListener("pointermove", (ev) => {
+    if (!g || ev.pointerId !== g.id) return;
+    const dx = ev.clientX - g.x, dy = ev.clientY - g.y;
+    if (!g.moved && Math.hypot(dx, dy) < 8) return;
+    if (!g.moved) {
+      g.moved = true; clearTimeout(holdT);
+      if (Math.abs(dy) > Math.abs(dx) * 1.2) { g.dir = 0; return; } // vertical: let it be
+      g.dir = dx < 0 ? 1 : -1;
+      g.k = g.dir === 1 ? (turned < n ? turned : null) : (turned > 0 ? turned - 1 : null);
+      if (g.k != null) { for (let i = anims.length - 1; i >= 0; i--) if (anims[i].k === g.k) anims.splice(i, 1); g.base = angle[g.k]; }
+      dragging = true;
+    }
+    if (g.k == null) return;
+    const now = performance.now();
+    g.v = (ev.clientX - g.lx) / Math.max(1, now - g.lt); g.lx = ev.clientX; g.lt = now;
+    const pagePx = cv.getBoundingClientRect().width * 0.44;
+    const f = clamp(-dx / (pagePx * 1.5), -1, 1);
+    angle[g.k] = clamp(g.base + f * Math.PI, 0, Math.PI);
+    kick();
+  });
+  function end(ev, cancel) {
+    if (!g || ev.pointerId !== g.id) return;
+    clearTimeout(holdT);
+    const G = g; g = null; dragging = false;
+    if (!G.moved && !cancel) {
+      const now = performance.now();
+      if (now - lastTap < 300) { lastTap = 0; const p = pageAt(ev); if (p != null && opts.onHold) opts.onHold(p); return; }
+      lastTap = now;
+      const r = cv.getBoundingClientRect(), xr = (ev.clientX - r.left) / r.width;
+      setTimeout(() => { if (lastTap === now) { if (xr > 0.5) next(); else prev(); } }, 220);
+      return;
+    }
+    if (G.k == null) return;
+    const a = angle[G.k], fling = G.v < -0.35 ? 1 : G.v > 0.35 ? -1 : 0;
+    let to = a > Math.PI / 2 ? Math.PI : 0;
+    if (fling === 1) to = Math.PI; else if (fling === -1) to = 0;
+    animateTo(G.k, to, fling ? 1.6 : 1);
+    setTimeout(settle, 10);
+  }
+  cv.addEventListener("pointerup", (e) => end(e, false));
+  cv.addEventListener("pointercancel", (e) => end(e, true));
+  cv.addEventListener("contextmenu", (e) => e.preventDefault());
+
+  const ro = new ResizeObserver(() => {
+    W = container.clientWidth; H = container.clientHeight; if (!W || !H) return;
+    renderer.setSize(W, H); camera.aspect = W / H; camera.updateProjectionMatrix(); fit(); kick();
+  });
+  ro.observe(container);
+  camera.aspect = W / H; camera.updateProjectionMatrix(); fit();
+  emergeStart = performance.now(); kick();
+
+  return {
+    next, prev,
+    get turned() { return turned; },
+    // redraw one page after it was edited (pageIndex 0-7)
+    update(i) { tex[i].needsUpdate = true; kick(); },
+    // for tests and video capture: draw a given moment without the clock
+    frame(emergeAt) { emerge = emergeAt; draw(); },
+    destroy() { dead = true; ro.disconnect(); cancelAnimationFrame(raf); renderer.dispose(); tex.forEach((t) => t.dispose()); cv.remove(); },
+  };
+}

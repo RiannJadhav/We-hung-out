@@ -7,13 +7,15 @@
   "scripts": {
     "demo": "node demo/generate.js",
     "demo:ai": "node demo/runAIPipeline.js",
-    "build:web": "esbuild src/browser/entry.js --bundle --minify --format=iife --global-name=ZineEngine --platform=browser --outfile=web/zine-engine.js"
+    "build:web": "esbuild src/browser/entry.js --bundle --minify --format=iife --global-name=ZineEngine --platform=browser --outfile=web/zine-engine.js",
+    "build:3d": "esbuild src/browser/zine3d.js --bundle --minify --format=iife --global-name=Zine3D --platform=browser --outfile=web/zine3d.js"
   },
   "dependencies": {
     "@pdf-lib/fontkit": "^1.1.1",
     "@supabase/supabase-js": "^2.45.0",
     "jimp": "^1.6.1",
-    "pdf-lib": "^1.17.1"
+    "pdf-lib": "^1.17.1",
+    "three": "^0.160.0"
   },
   "devDependencies": {
     "esbuild": "^0.28.2"
