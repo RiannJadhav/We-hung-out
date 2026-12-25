@@ -30,7 +30,7 @@ export function mount(container, pages, aspect, opts = {}) {
   container.appendChild(cv);
 
   const scene = new THREE.Scene();
-  scene.add(new THREE.HemisphereLight(0xffffff, 0xd8dcff, 1.9));
+  scene.add(new THREE.HemisphereLight(0xffffff, 0xd8dcff, 1.72));
   const key = new THREE.DirectionalLight(0xffffff, 1.1);
   key.position.set(-90, 380, -120);
   key.castShadow = true;
@@ -38,6 +38,8 @@ export function mount(container, pages, aspect, opts = {}) {
   key.shadow.radius = 12; key.shadow.blurSamples = 16; key.shadow.bias = -0.0008;
   Object.assign(key.shadow.camera, { left: -200, right: 200, top: 200, bottom: -200, near: 10, far: 900 });
   scene.add(key);
+  // a low light from the side, so creases catch it as a page moves
+  const rake = new THREE.DirectionalLight(0xfff8ef, 0.45); rake.position.set(-320, 90, 60); scene.add(rake);
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(1200, 1200), new THREE.ShadowMaterial({ opacity: 0.28 }));
   ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
 
@@ -50,6 +52,42 @@ export function mount(container, pages, aspect, opts = {}) {
   const maxAniso = renderer.capabilities.getMaxAnisotropy();
   const tex = pages.map((c) => { const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = maxAniso; return t; });
 
+  // Paper surface: fine grain everywhere, a few soft creases that gather near the edges. It's a bump map,
+  // so the creases only show as the light catches them while a page moves, like real paper. Never printed.
+  function paperBump(seed) {
+    const S = 512, c = document.createElement("canvas"); c.width = S; c.height = Math.round(S / aspect);
+    const x = c.getContext("2d"), w = c.width, h = c.height;
+    let r = seed * 9301 + 49297; const rnd = () => ((r = (r * 9301 + 49297) % 233280) / 233280);
+    x.fillStyle = "rgb(128,128,128)"; x.fillRect(0, 0, w, h);
+    const im = x.getImageData(0, 0, w, h), d = im.data;
+    for (let i = 0; i < d.length; i += 4) { const v = 128 + (rnd() - 0.5) * 3; d[i] = d[i + 1] = d[i + 2] = v; }
+    x.putImageData(im, 0, 0);
+    // longer paper fibres
+    x.globalAlpha = 0.02; x.lineWidth = 1;
+    for (let i = 0; i < 260; i++) { const px = rnd() * w, py = rnd() * h, a = rnd() * Math.PI, l = 4 + rnd() * 12; x.strokeStyle = rnd() < 0.5 ? "#fff" : "#000"; x.beginPath(); x.moveTo(px, py); x.lineTo(px + Math.cos(a) * l, py + Math.sin(a) * l); x.stroke(); }
+    // creases: a ridge (light) beside a valley (dark), short and mostly near the edges
+    const crease = (x0, y0, x1, y1, k) => {
+      x.globalAlpha = k; x.lineCap = "round";
+      const nx = -(y1 - y0), ny = x1 - x0, L = Math.hypot(nx, ny) || 1, ox = (nx / L) * 1.2, oy = (ny / L) * 1.2;
+      x.lineWidth = 2.2; x.strokeStyle = "#fff"; x.beginPath(); x.moveTo(x0 + ox, y0 + oy); x.lineTo(x1 + ox, y1 + oy); x.stroke();
+      x.strokeStyle = "#000"; x.beginPath(); x.moveTo(x0 - ox, y0 - oy); x.lineTo(x1 - ox, y1 - oy); x.stroke();
+    };
+    for (let i = 0; i < 9; i++) {
+      const side = Math.floor(rnd() * 4), t = rnd(), depth = Math.pow(rnd(), 2.2) * 0.16; let px, py, a;
+      if (side === 0) { px = t * w; py = depth * h; a = Math.PI / 2 + (rnd() - 0.5) * 1.3; }
+      else if (side === 1) { px = w - depth * w; py = t * h; a = Math.PI + (rnd() - 0.5) * 1.3; }
+      else if (side === 2) { px = t * w; py = h - depth * h; a = -Math.PI / 2 + (rnd() - 0.5) * 1.3; }
+      else { px = depth * w; py = t * h; a = (rnd() - 0.5) * 1.3; }
+      const l = (0.05 + rnd() * 0.13) * w;
+      crease(px, py, px + Math.cos(a) * l, py + Math.sin(a) * l, 0.10 + rnd() * 0.10);
+    }
+    // one long, very faint crease across the page, like it was once pressed in a pocket
+    const yy = h * (0.3 + rnd() * 0.4); crease(-10, yy, w + 10, yy + (rnd() - 0.5) * h * 0.12, 0.05);
+    x.globalAlpha = 1;
+    const t = new THREE.CanvasTexture(c); t.anisotropy = maxAniso; return t;
+  }
+  const bumps = opts.bumps ? opts.bumps.map((c) => { const t = new THREE.CanvasTexture(c); t.anisotropy = maxAniso; return t; }) : [1, 2, 3, 4, 5, 6, 7, 8].map((i) => paperBump(i * 7 + 3));
+
   function leafGeometry(mirror) {
     const g = new THREE.BufferGeometry();
     const pos = new Float32Array((NS + 1) * 2 * 3), uv = new Float32Array((NS + 1) * 2 * 2), idx = [];
@@ -61,8 +99,8 @@ export function mount(container, pages, aspect, opts = {}) {
   const book = new THREE.Group(); scene.add(book);
   const leaves = PAGE_ORDER.map((fb, k) => {
     const gF = leafGeometry(false), gB = leafGeometry(true);
-    const mat = (t, side) => new THREE.MeshStandardMaterial({ map: t, roughness: 0.75, metalness: 0, side, polygonOffset: true, polygonOffsetFactor: -1 - k, polygonOffsetUnits: -1 - k });
-    const mF = new THREE.Mesh(gF, mat(tex[fb[0] - 1], THREE.FrontSide)), mB = new THREE.Mesh(gB, mat(tex[fb[1] - 1], THREE.BackSide));
+    const mat = (t, side, b) => new THREE.MeshStandardMaterial({ map: t, bumpMap: b, bumpScale: 1.6, roughness: 0.78, metalness: 0, side, polygonOffset: true, polygonOffsetFactor: -1 - k, polygonOffsetUnits: -1 - k });
+    const mF = new THREE.Mesh(gF, mat(tex[fb[0] - 1], THREE.FrontSide, bumps[fb[0] - 1])), mB = new THREE.Mesh(gB, mat(tex[fb[1] - 1], THREE.BackSide, bumps[fb[1] - 1]));
     mF.userData.page = fb[0] - 1; mB.userData.page = fb[1] - 1;
     [mF, mB].forEach((m) => { m.castShadow = true; m.receiveShadow = true; book.add(m); });
     return { gF, gB, mF, mB };
@@ -139,25 +177,33 @@ export function mount(container, pages, aspect, opts = {}) {
     renderer.render(scene, camera);
   }
 
-  let raf = 0, dragging = false, dead = false;
+  let raf = 0, dragging = false, dead = false, lastT = 0, slowN = 0, fastN = 0, slowDone = !opts.onSlow;
+  const sound = (kind, k) => { if (opts.sound) try { opts.sound(kind, k); } catch (e) {} };
   function tick() {
     raf = 0; if (dead) return;
     const now = performance.now();
+    // if this phone can't keep up (long frames while it's moving), hand over to the light flipbook
+    if (!slowDone && lastT && now - lastT < 400) { if (now - lastT > 55) slowN++; else fastN++; if (slowN >= 8 && slowN > fastN) { slowDone = true; opts.onSlow(); return; } if (fastN > 40) slowDone = true; }
+    lastT = now;
     if (emerge < 1) emerge = clamp((now - emergeStart) / 1100);
     for (let i = anims.length - 1; i >= 0; i--) {
       const A = anims[i], p = clamp((now - A.t0) / A.dur);
       angle[A.k] = lerp(A.from, A.to, eOutCubic(p));
-      if (p >= 1) anims.splice(i, 1);
+      if (p >= 1) { anims.splice(i, 1); if (A.land) sound("land", A.land); }
     }
     draw();
-    if (emerge < 1 || anims.length || dragging) raf = requestAnimationFrame(tick);
+    if (emerge < 1 || anims.length || dragging) raf = requestAnimationFrame(tick); else lastT = 0;
   }
   function kick() { if (!raf && !dead) raf = requestAnimationFrame(tick); }
 
   function animateTo(k, to, speed = 1) {
     for (let i = anims.length - 1; i >= 0; i--) if (anims[i].k === k) anims.splice(i, 1);
     const from = angle[k], frac = Math.abs(to - from) / Math.PI;
-    anims.push({ k, from, to, t0: performance.now(), dur: Math.max(140, 520 * frac / speed) });
+    const dur = Math.max(140, 520 * frac / speed);
+    // the soft "fff" of a page moving through the air, then a light tap as it lands
+    const land = (to === 0 || to === Math.PI) && frac > 0.2 ? Math.min(1, frac * 1.2) : 0;
+    if (frac > 0.25) sound("swish", { strength: Math.min(1, frac * speed), dur: dur / 1000 });
+    anims.push({ k, from, to, t0: performance.now(), dur, land });
     kick();
   }
   function setTarget(k, to, speed) { target[k] = to; animateTo(k, to, speed); if (opts.onTurn) opts.onTurn(turnedCount()); }
@@ -204,7 +250,7 @@ export function mount(container, pages, aspect, opts = {}) {
         // the page edge follows your finger: work out where along the turn the page already is
         g.pagePx = cv.getBoundingClientRect().width * 0.42;
         g.c0 = Math.cos(angle[g.k]); g.x0 = ev.clientX;
-        dragging = true;
+        dragging = true; sound("lift", 0.6);
       }
     }
     if (g.k == null) return;
@@ -259,6 +305,6 @@ export function mount(container, pages, aspect, opts = {}) {
     update(i) { tex[i].needsUpdate = true; kick(); },
     // for tests and video capture: draw a given moment without the clock
     frame(emergeAt) { emerge = emergeAt; draw(); },
-    destroy() { dead = true; clearTimeout(holdT); clearTimeout(tapT); ro.disconnect(); cancelAnimationFrame(raf); tex.forEach((t) => t.dispose()); renderer.dispose(); try { renderer.forceContextLoss(); } catch (e) {} cv.remove(); },
+    destroy() { dead = true; clearTimeout(holdT); clearTimeout(tapT); ro.disconnect(); cancelAnimationFrame(raf); tex.forEach((t) => t.dispose()); bumps.forEach((t) => t.dispose()); renderer.dispose(); try { renderer.forceContextLoss(); } catch (e) {} cv.remove(); },
   };
 }
